@@ -1,0 +1,115 @@
+# ── API Keys ──────────────────────────────────────────────────────────────────
+# Copy this file to config.yaml and fill in your real keys.
+# Set ai_provider to "anthropic" or "openai" — only the matching key is used.
+ai_provider: "anthropic"             # "anthropic" | "openai"
+api_keys:
+  fred: "YOUR_FRED_API_KEY"          # https://fred.stlouisfed.org/docs/api/api_key.html (free)
+  news_api: "YOUR_NEWS_API_KEY"      # https://newsapi.org (free tier = 100 req/day)
+  anthropic: "YOUR_ANTHROPIC_KEY"    # https://console.anthropic.com  (claude-haiku + claude-sonnet)
+  openai: ""                         # https://platform.openai.com    (gpt-4o-mini + gpt-4o)
+
+# ── Investment Plan ────────────────────────────────────────────────────────────
+plan:
+  weekly_base_amount: 10000          # Base weekly deployment ($)
+  total_weeks: 36                    # Total plan duration
+  total_capital: 240000              # Total capital to deploy over the plan (including recession reserve)
+  start_date: null                   # Set via dashboard — YYYY-MM-DD (Week 1 begins this date)
+  current_week: 1                    # Fallback if start_date not set
+  recession_reserve: 30000           # Amount held in SGOV for recession trigger
+
+  # Phase definitions (weeks inclusive)
+  phases:
+    - name: "Phase 1 — Defensive Core"
+      weeks: [1, 9]
+      base: 10000
+    - name: "Phase 2 — Balanced Growth"
+      weeks: [10, 18]
+      base: 10000
+    - name: "Phase 3 — Opportunistic"
+      weeks: [19, 27]
+      base: 10000
+    - name: "Phase 4 — 2027 Bridge"
+      weeks: [28, 36]
+      base: 5000
+
+# ── Dip Trigger Tiers ─────────────────────────────────────────────────────────
+dip_tiers:
+  - label: "Normal week"
+    min_drop: 0.0
+    max_drop: 1.99
+    multiplier: 1.0
+  - label: "Minor dip"
+    min_drop: 2.0
+    max_drop: 3.99
+    multiplier: 1.5
+  - label: "Real pullback"
+    min_drop: 4.0
+    max_drop: 5.99
+    multiplier: 2.0
+  - label: "Flash crash"
+    min_drop: 6.0
+    max_drop: 999
+    multiplier: 2.5
+
+# ── Tickers to Monitor ────────────────────────────────────────────────────────
+tickers:
+  plan_positions:           # Tickers in the weekly investment plan
+    - VOO
+    - QQQ
+    - VHT
+    - XLP
+    - XLE
+    - GLD
+    - BND
+
+  existing_holdings:        # Already-owned positions to track
+    - MSFT
+    - AAPL
+
+  benchmark: "^GSPC"        # S&P 500 index for weekly drop calculation
+
+# ── Recession Triggers ────────────────────────────────────────────────────────
+recession_triggers:
+  unemployment:
+    fred_series: "UNRATE"           # Monthly unemployment rate
+    threshold: 4.8                  # Alert if rate rises above this %
+  yield_curve:
+    fred_series_2yr: "DGS2"         # 2-year Treasury yield
+    fred_series_10yr: "DGS10"       # 10-year Treasury yield
+    alert_on_uninversion: true      # True = alert when spread goes positive after negative
+  market_drawdown:
+    ticker: "^GSPC"
+    threshold_pct: -20.0            # Alert if S&P 500 is 20%+ below its rolling 52-week high
+
+# ── News Sources ──────────────────────────────────────────────────────────────
+news:
+  rss_feeds:
+    - url: "https://feeds.reuters.com/reuters/businessNews"
+      name: "Reuters Business"
+    - url: "https://feeds.a.dj.com/rss/RSSMarketsMain.xml"
+      name: "WSJ Markets"
+
+  newsapi_keywords:           # Keywords for targeted news search
+    - "Federal Reserve rate cut"
+    - "S&P 500 recession"
+    - "unemployment rate"
+    - "yield curve"
+
+  max_articles_per_run: 20
+  lookback_hours: 24
+
+# ── Alert Settings ─────────────────────────────────────────────────────────────
+alerts:
+  weekly_report_day: "Monday"       # Day to send weekly action report
+  weekly_report_time: "08:00"       # Time (local) for Monday report
+  daily_check_time: "09:30"         # Daily market open check
+
+  menubar_colors:
+    green: "All clear — deploy normally"
+    amber: "Watch signals elevated — review dashboard"
+    red: "Action required — see report"
+
+# ── Dashboard ──────────────────────────────────────────────────────────────────
+dashboard:
+  port: 8501
+  auto_refresh_seconds: 300         # Dashboard auto-refreshes every 5 minutes

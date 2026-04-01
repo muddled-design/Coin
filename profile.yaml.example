@@ -1,0 +1,45 @@
+# profile.yaml — Your financial profile
+# Copy this file to profile.yaml and fill in your real values.
+# The app re-optimizes automatically when you update this.
+
+last_updated: "YYYY-MM-DD"
+
+# ── Existing Portfolio ──────────────────────────────────────────────────────
+existing_holdings:
+  - account: "401k"
+    estimated_value: 0
+    primary_exposure: "US Large Cap / S&P 500"
+    notes: "Assumed ~70% equity, index funds"
+
+  - account: "Brokerage"
+    ticker: "TICKER"
+    shares: null              # Optional: enter shares for exact value tracking
+    estimated_value: 0
+
+  - account: "Robinhood"
+    positions:
+      - ticker: "TICKER"
+        estimated_value: null
+    total_estimated_value: 0
+
+total_existing_portfolio: 0
+
+# ── Income & Liquidity ──────────────────────────────────────────────────────
+monthly_income_after_tax: null        # Optional — used to validate weekly deploy amounts
+monthly_expenses: null                # Optional
+emergency_fund_months: null           # Optional — e.g., 6 means 6 months of expenses covered
+
+# ── Risk Profile ────────────────────────────────────────────────────────────
+risk_tolerance: "moderate"            # conservative | moderate | moderate-aggressive | aggressive
+investment_horizon_years: 10
+primary_goal: "long-term wealth building"
+recession_concern_level: "medium"     # low | medium | high — affects recession reserve sizing
+
+# ── Plan Capital ────────────────────────────────────────────────────────────
+total_capital_to_deploy: 0            # Over the full plan period
+recession_reserve_amount: 0           # Held in SGOV outside the weekly plan
+
+# ── Concentration Limits ────────────────────────────────────────────────────
+max_single_stock_pct: 15             # Max % of total portfolio in any one stock
+max_sector_pct: 35                   # Max % of total portfolio in any one sector
+max_tech_pct: 40                     # Specific tech cap
