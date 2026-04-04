@@ -1724,42 +1724,9 @@ elif page == "Settings":
     from datetime import date as _date
     st.title("Settings")
 
-    # ── Plan timeline ─────────────────────────────────────────────────────────
-    st.markdown("### Plan Timeline")
-    start_date_str  = _get_start_date_str(config)
-    total_weeks_cfg = config.get("plan", {}).get("total_weeks", 36)
-
-    with st.form("start_date_settings_form"):
-        current_val = _date.fromisoformat(start_date_str) if start_date_str else _date.today()
-        total_capital_cfg = int(config.get("plan", {}).get("total_capital") or
-                                config.get("plan", {}).get("weekly_base_amount", 10000) * total_weeks_cfg)
-        c1, c2, c3 = st.columns(3)
-        with c1:
-            new_start = st.date_input("Week 1 start date", value=current_val,
-                                      help="The Monday your plan began. Week numbers auto-calculate from this.")
-        with c2:
-            new_total_weeks = st.number_input("Total plan weeks", value=total_weeks_cfg,
-                                              min_value=1, max_value=104, step=1)
-        with c3:
-            new_total_capital = st.number_input("Total plan capital ($)", value=total_capital_cfg,
-                                                min_value=0, step=10000,
-                                                help="Total capital to deploy over the full plan, including recession reserve.")
-        if st.form_submit_button("Save Timeline", type="primary"):
-            _save_start_date(new_start)
-            with open(CONFIG_PATH) as f:
-                cfg = yaml.safe_load(f)
-            cfg.setdefault("plan", {})["total_weeks"] = int(new_total_weeks)
-            cfg["plan"]["total_capital"] = int(new_total_capital)
-            with open(CONFIG_PATH, "w") as f:
-                yaml.dump(cfg, f, default_flow_style=False, allow_unicode=True)
-            st.cache_data.clear()
-            st.success(f"Plan starts {new_start.isoformat()} · {int(new_total_weeks)} weeks · ${new_total_capital:,.0f} total.")
-            st.rerun()
-
-    if start_date_str:
-        from signals.portfolio import calculate_current_week
-        wk = calculate_current_week(config)
-        st.caption(f"Currently on Week {wk} of {total_weeks_cfg}")
+    # ── Plan setup ────────────────────────────────────────────────────────────
+    from app.settings_plan import render_plan_settings
+    render_plan_settings(config, load_profile())
 
     st.divider()
 
@@ -1821,119 +1788,20 @@ elif page == "Settings":
     st.divider()
 
     # ── Financial profile ─────────────────────────────────────────────────────
-    st.markdown("### Financial Profile")
-    st.caption("Tell me what's changed and I'll recalibrate the plan.")
+    profile = load_profile()
+    from app.settings_holdings import render_holdings_settings
+    render_holdings_settings(config, profile)
 
-    profile  = load_profile()
-    existing = profile.get("existing_holdings", [])
+    st.divider()
 
-    cur_401k      = int(next((h.get("estimated_value", 0) or 0 for h in existing if h.get("account") == "401k"), 0))
-    cur_msft      = int(next((h.get("estimated_value", 0) or 0 for h in existing if h.get("ticker") == "MSFT"), 0))
-    rob_entry     = next((h for h in existing if h.get("account") == "Robinhood"), {})
-    cur_robinhood = int(rob_entry.get("total_estimated_value", 0) or 0)
-    cur_weekly    = int(config.get("plan", {}).get("weekly_base_amount", 10000))
-    cur_reserve   = int(profile.get("recession_reserve_amount", 30000) or 30000)
-    cur_risk      = profile.get("risk_tolerance", "moderate-aggressive")
+    # ── Signal thresholds ─────────────────────────────────────────────────────
+    from app.settings_signals import render_signals_settings, render_alerts_settings
+    render_signals_settings(config)
 
-    col1, col2 = st.columns(2)
-    with col1:
-        st.markdown("**Portfolio Values**")
-        new_401k      = st.number_input("401(k) value ($)",        value=cur_401k,      step=1000)
-        new_msft      = st.number_input("MSFT Brokerage value ($)", value=cur_msft,      step=1000)
-        new_robinhood = st.number_input("Robinhood total value ($)", value=cur_robinhood, step=1000)
-    with col2:
-        st.markdown("**Plan Parameters**")
-        new_weekly_deploy    = st.number_input("Weekly deploy amount ($)", value=cur_weekly,  step=500)
-        new_recession_reserve = st.number_input("Recession reserve ($)",   value=cur_reserve, step=1000)
-        risk_options = ["conservative", "moderate", "moderate-aggressive", "aggressive"]
-        new_risk = st.selectbox("Risk tolerance", risk_options,
-                                index=risk_options.index(cur_risk) if cur_risk in risk_options else 2)
+    st.divider()
 
-    free_text = st.text_area("Anything else?", placeholder="e.g. 'Got a raise of $20K/year'", height=70)
-
-    changed_fields = []
-    if new_401k      != cur_401k:      changed_fields.append(("401(k)",          cur_401k,      new_401k,      "dollar"))
-    if new_msft      != cur_msft:      changed_fields.append(("MSFT Brokerage",  cur_msft,      new_msft,      "dollar"))
-    if new_robinhood != cur_robinhood: changed_fields.append(("Robinhood",        cur_robinhood, new_robinhood, "dollar"))
-    if new_weekly_deploy    != cur_weekly:  changed_fields.append(("Weekly deploy",     cur_weekly,  new_weekly_deploy,    "dollar"))
-    if new_recession_reserve != cur_reserve: changed_fields.append(("Recession reserve", cur_reserve, new_recession_reserve, "dollar"))
-    if new_risk      != cur_risk:      changed_fields.append(("Risk tolerance",   cur_risk,      new_risk,      "text"))
-    if free_text.strip():              changed_fields.append(("Note",             "",            free_text.strip(), "text"))
-
-    if changed_fields:
-        st.markdown("---")
-        st.markdown("**Review changes before submitting:**")
-        for name, old, new, kind in changed_fields:
-            if kind == "dollar":
-                delta = new - old
-                sign  = "+" if delta >= 0 else ""
-                st.markdown(f"- **{name}**: ${old:,.0f} → ${new:,.0f} *({sign}${delta:,.0f})*")
-            else:
-                st.markdown(f"- **{name}**: {old} → {new}")
-        st.markdown("---")
-    else:
-        st.caption("No changes yet.")
-
-    _ai_provider    = config.get("ai_provider", "anthropic")
-    _ai_key         = api_keys.get(_ai_provider, "") or api_keys.get("anthropic", "")
-    _provider_label = "Claude" if _ai_provider == "anthropic" else "GPT-4o"
-
-    if st.button(f"Analyze Changes with {_provider_label}", type="primary",
-                 disabled=not changed_fields, use_container_width=True):
-        new_profile = dict(profile)
-        new_profile["total_existing_portfolio"]  = new_401k + new_msft + new_robinhood
-        new_profile["recession_reserve_amount"]  = new_recession_reserve
-        new_profile["risk_tolerance"]            = new_risk
-        new_profile["total_capital_to_deploy"]   = new_weekly_deploy * config.get("plan", {}).get("total_weeks", 36)
-
-        for h in new_profile.get("existing_holdings", []):
-            if   h.get("account") == "401k":      h["estimated_value"]       = new_401k
-            elif h.get("ticker")  == "MSFT":       h["estimated_value"]       = new_msft
-            elif h.get("account") == "Robinhood":  h["total_estimated_value"] = new_robinhood
-
-        with st.spinner(f"Analyzing with {_provider_label}..."):
-            proposed = adaptive.analyze_profile_changes(
-                old_profile=profile, new_profile=new_profile,
-                current_config=config, api_key=_ai_key, provider=_ai_provider,
-            )
-
-        st.session_state["proposed_changes"] = proposed
-        st.session_state["new_profile"]      = new_profile
-
-    if "proposed_changes" in st.session_state:
-        proposed = st.session_state["proposed_changes"]
-        st.subheader("Proposed Adjustments")
-        st.markdown(proposed.get("summary", ""))
-
-        for change in proposed.get("changes", []):
-            if change.get("changed"):
-                st.success(f"**{change['field']}**: {change['old_value']} → {change['new_value']}  \n_{change.get('reason', '')}_")
-            else:
-                st.caption(f"Unchanged: {change['field']} — {change.get('reason', '')}")
-
-        for w in proposed.get("concentration_warnings", []):
-            st.warning(f"⚠️ {w}")
-
-        col_apply, col_dismiss = st.columns(2)
-        with col_apply:
-            if st.button("✓  Apply Changes", type="primary", use_container_width=True):
-                new_config  = adaptive.apply_proposed_changes(proposed, config)
-                backup_path = adaptive.backup_config(str(CONFIG_PATH))
-                adaptive.save_updated_config(new_config, str(CONFIG_PATH))
-
-                import yaml as _yaml
-                with open(PROFILE_PATH, "w") as f:
-                    _yaml.dump(st.session_state["new_profile"], f, default_flow_style=False)
-
-                del st.session_state["proposed_changes"]
-                st.cache_data.clear()
-                st.success(f"Plan updated. Backup: `{Path(backup_path).name}`")
-                st.rerun()
-
-        with col_dismiss:
-            if st.button("✕  Dismiss", use_container_width=True):
-                del st.session_state["proposed_changes"]
-                st.rerun()
+    # ── Alerts & schedule ─────────────────────────────────────────────────────
+    render_alerts_settings(config)
 
 
 # ── Auto-refresh ──────────────────────────────────────────────────────────────
