@@ -37,15 +37,7 @@ def get_current_phase(current_week: int, config: dict) -> str:
 
 
 def get_current_week_base(config: dict) -> int:
-    """
-    Returns the base weekly investment amount for the current plan week.
-    Phase 1–3: $10,000. Phase 4: $5,000.
-    """
-    current_week = config.get("plan", {}).get("current_week", 1)
-    for phase in config.get("plan", {}).get("phases", []):
-        start, end = phase["weeks"]
-        if start <= current_week <= end:
-            return phase.get("base", config["plan"]["weekly_base_amount"])
+    """Returns the base weekly investment amount from the plan calculator."""
     return config.get("plan", {}).get("weekly_base_amount", 10000)
 
 

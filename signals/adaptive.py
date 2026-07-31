@@ -110,6 +110,15 @@ def apply_proposed_changes(proposed: dict, config: dict) -> dict:
         # These would update PHASE_ALLOCATIONS — store in config for reference
         new_config.setdefault("proposed_allocations", {}).update(alloc_changes)
 
+    # Recalculate weekly_base_amount whenever plan financials change
+    plan = new_config.get("plan", {})
+    total_capital     = plan.get("total_capital", 0) or 0
+    recession_reserve = plan.get("recession_reserve", 0) or 0
+    total_weeks       = plan.get("total_weeks", 36) or 36
+    if total_capital > 0:
+        deployable = max(0, total_capital - recession_reserve)
+        plan["weekly_base_amount"] = int(deployable / max(1, total_weeks))
+
     return new_config
 
 

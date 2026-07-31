@@ -80,8 +80,12 @@ def main():
     # so the dashboard has data on first launch regardless of day.
     logger.info("Running initial data check...")
     from reports.weekly import generate_weekly_report
+    from pathlib import Path as _Path
+    import yaml as _yaml
+    _profile_path = _Path(__file__).parent / "profile.yaml"
+    _profile = _yaml.safe_load(_profile_path.read_text()) if _profile_path.exists() else {}
     try:
-        generate_weekly_report(config)
+        generate_weekly_report(config, _profile)
         logger.info("Initial data check complete.")
     except Exception as e:
         logger.error(f"Initial data check failed: {e}")

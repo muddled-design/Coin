@@ -2,6 +2,7 @@
 ai/analyzer.py — AI integration for news summarization and signal scoring.
 Supports Anthropic (Claude) and OpenAI (GPT-4o) as interchangeable providers.
 """
+from __future__ import annotations
 import json
 import logging
 
@@ -99,6 +100,220 @@ def score_signals(
 
     return _rule_based_score(weekly_drop, unemployment, yield_curve_spread,
                              drawdown_from_high, config)
+
+
+def get_ai_buy_allocations(
+    deploy_total: float,
+    profile: dict,
+    phase_target: dict,
+    signals: dict,
+    api_key: str,
+    config: dict,
+    provider: str = "anthropic",
+) -> dict:
+    """
+    Returns AI-recommended per-ticker dollar allocations for this week's deployment,
+    adjusted for current holdings and market signals.
+
+    Returns:
+        {
+            "allocations": {ticker: {"dollar_amount": X, "pct": Y}},
+            "summary": "one-line reasoning"
+        }
+    or None if AI unavailable (caller falls back to hardcoded phase allocations).
+    """
+    if not api_key or api_key in _PLACEHOLDER_KEYS:
+        return None
+
+    plan_tickers = config.get("tickers", {}).get("plan_positions", [])
+    if not plan_tickers:
+        return None
+
+    prompt = _build_buy_allocation_prompt(deploy_total, profile, phase_target, signals, config)
+    system = _get_buy_allocation_system_prompt()
+    tool_schema = _buy_allocation_schema()
+
+    try:
+        if provider == "openai":
+            result = _openai_tool_call(api_key, system, prompt,
+                                       tool_name="weekly_buy_allocations",
+                                       tool_schema=tool_schema,
+                                       model="smart", max_tokens=1500)
+        else:
+            result = _anthropic_tool_call(api_key, system, prompt,
+                                          tool_name="weekly_buy_allocations",
+                                          tool_schema=tool_schema,
+                                          model="smart", max_tokens=1500)
+
+        raw_allocs = result.get("allocations", [])
+        if not raw_allocs:
+            return None
+
+        # Normalize so amounts sum exactly to deploy_total
+        total = sum(a.get("dollar_amount", 0) for a in raw_allocs)
+        if total <= 0:
+            return None
+        scale = deploy_total / total
+
+        allocations = {}
+        for a in raw_allocs:
+            ticker = a.get("ticker", "").upper()
+            if ticker and a.get("dollar_amount", 0) > 0:
+                amt = round(a["dollar_amount"] * scale, 2)
+                allocations[ticker] = {
+                    "dollar_amount": amt,
+                    "pct": round(amt / deploy_total, 4),
+                }
+
+        return {
+            "allocations": allocations,
+            "summary": result.get("summary", ""),
+        }
+
+    except Exception as e:
+        logger.error(f"AI error in get_ai_buy_allocations ({provider}): {e}")
+        return None
+
+
+def _get_buy_allocation_system_prompt() -> str:
+    return """You are a portfolio allocation engine for a personal investor running a disciplined DCA plan.
+Your job is to recommend specific dollar amounts to deploy across plan tickers this week.
+
+Rules:
+- The dollar amounts you return MUST sum to the deploy_total provided.
+- Only recommend tickers from the AVAILABLE TICKERS list.
+- Start from the phase target allocations as your baseline.
+- Reduce or zero out any ticker where the investor already holds an outsized position (above concentration limits).
+- Reallocate freed-up capital to underweight tickers proportionally.
+- When recession risk is elevated (HIGH/CRITICAL), skew toward defensive tickers (BND, GLD, VHT, XLP).
+- When risk is LOW and it's a dip, lean into growth tickers (QQQ, VOO, NVDA) within phase limits.
+- Be specific. Every dollar must be allocated."""
+
+
+def _build_buy_allocation_prompt(
+    deploy_total: float,
+    profile: dict,
+    phase_target: dict,
+    signals: dict,
+    config: dict,
+) -> str:
+    plan_tickers = config.get("tickers", {}).get("plan_positions", [])
+    max_single_pct = profile.get("max_single_stock_pct", 15)
+    max_sector_pct = profile.get("max_sector_pct", 35)
+    max_tech_pct   = profile.get("max_tech_pct", 40)
+    total_portfolio = profile.get("total_existing_portfolio", 0)
+
+    # Anonymize financials before sending to AI:
+    # - Individual positions rounded to nearest $5,000
+    # - Total portfolio rounded to nearest $25,000
+    # - Percentages rounded to nearest whole number
+    # - Account names stripped — only tickers included
+    def _round5k(v):   return int(round(v / 5000) * 5000)
+    def _round25k(v):  return int(round(v / 25000) * 25000)
+
+    anon_total = _round25k(total_portfolio) if total_portfolio else 0
+
+    ticker_lines  = []
+    cash_lines    = []
+    account_lines = []
+    for h in profile.get("existing_holdings", []):
+        val  = h.get("estimated_value", 0) or 0
+        tkr  = h.get("ticker", "")
+        acct = h.get("account", "")
+        anon_val = _round5k(val)
+        anon_pct = round(val / total_portfolio * 100) if total_portfolio else 0
+        if acct == "Cash" or tkr == "Cash":
+            cash_lines.append(f"  Cash: ~${anon_val:,} (~{anon_pct}% of portfolio)")
+        elif tkr or (acct and acct == acct.upper() and len(acct) <= 5 and acct.isalpha()):
+            label = tkr or acct
+            ticker_lines.append(f"  {label}: ~${anon_val:,} (~{anon_pct}% of portfolio)")
+        else:
+            # Opaque account — include approximate value but no name
+            account_lines.append(f"  Untracked account: ~${anon_val:,} (~{anon_pct}% of portfolio, composition unknown)")
+
+    holdings_parts = []
+    if ticker_lines:
+        holdings_parts.append("Per-ticker positions:\n" + "\n".join(ticker_lines))
+    if cash_lines:
+        holdings_parts.append("Cash (uninvested — consider when sizing buys):\n" + "\n".join(cash_lines))
+    if account_lines:
+        holdings_parts.append("Other accounts (composition unknown):\n" + "\n".join(account_lines))
+    holdings_str = "\n".join(holdings_parts) or "  No holdings on file"
+
+    # Phase targets
+    target_lines = [
+        f"  {t}: {pct*100:.0f}%  →  ${deploy_total * pct:,.0f}"
+        for t, pct in phase_target.items() if pct > 0
+    ]
+    target_str = "\n".join(target_lines)
+
+    news_summary   = signals.get("news_summary", "")
+    risk_tolerance = signals.get("risk_tolerance", "moderate")
+
+    news_block = f"\nNEWS CONTEXT:\n  {news_summary}" if news_summary else ""
+
+    return f"""Determine this week's buy allocations.
+
+DEPLOY TOTAL THIS WEEK: ${deploy_total:,.0f}
+
+INVESTOR STRATEGY:
+  Risk tolerance: {risk_tolerance}
+  (conservative → stay defensive, moderate → follow phase, aggressive → lean growth/dips)
+
+MARKET SIGNALS:
+  Dip tier: {signals.get('dip_tier', 'Normal week')}
+  Multiplier: {signals.get('multiplier', 1.0)}×
+  AI risk level: {signals.get('risk_level', 'MEDIUM')}
+  Recession triggers active: {signals.get('recession_triggers', 0)}/3
+  S&P 500 weekly change: {signals.get('weekly_drop', 0):.2f}%
+{news_block}
+
+PHASE TARGET ALLOCATIONS (baseline before adjustments):
+{target_str}
+
+AVAILABLE TICKERS (only recommend these):
+  {', '.join(plan_tickers)}
+
+CURRENT HOLDINGS (total portfolio: ~${anon_total:,}):
+{holdings_str}
+
+CONCENTRATION LIMITS:
+  Max single stock: {max_single_pct}%
+  Max sector: {max_sector_pct}%
+  Max tech: {max_tech_pct}%
+
+Instructions:
+1. Start from phase target allocations.
+2. If any holding is already near or over its concentration limit, reduce that ticker's buy amount.
+3. Redistribute freed capital to underweight tickers.
+4. Factor in the investor's risk tolerance — aggressive investors can lean into growth tickers on dips; conservative investors should stay closer to defensive allocations regardless of dip size.
+5. Use news context to adjust within-phase: if a sector has adverse headlines, shade away from it this week.
+6. Return dollar amounts that sum to exactly ${deploy_total:,.0f}.
+7. Write a one-sentence summary explaining the key adjustments made."""
+
+
+def _buy_allocation_schema() -> dict:
+    return {
+        "description": "Recommend specific dollar amounts to deploy per ticker this week",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "allocations": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "ticker":        {"type": "string"},
+                            "dollar_amount": {"type": "number"},
+                        },
+                        "required": ["ticker", "dollar_amount"],
+                    },
+                },
+                "summary": {"type": "string"},
+            },
+            "required": ["allocations", "summary"],
+        },
+    }
 
 
 def get_weekly_action_prompt(context: dict) -> str:

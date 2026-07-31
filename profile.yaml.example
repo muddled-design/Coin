@@ -33,7 +33,9 @@ emergency_fund_months: null           # Optional — e.g., 6 means 6 months of e
 risk_tolerance: "moderate"            # conservative | moderate | moderate-aggressive | aggressive
 investment_horizon_years: 10
 primary_goal: "long-term wealth building"
-recession_concern_level: "medium"     # low | medium | high — affects recession reserve sizing
+recession_concern_level: "medium"          # low | medium | high — AI-computed daily; do not edit manually
+recession_concern_reasoning: ""            # AI explanation — auto-populated
+recession_concern_computed_at: ""          # ISO timestamp — auto-populated
 
 # ── Plan Capital ────────────────────────────────────────────────────────────
 total_capital_to_deploy: 0            # Over the full plan period

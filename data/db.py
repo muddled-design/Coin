@@ -1,6 +1,7 @@
 """
 data/db.py — SQLite storage for all historical data, alerts, and reports.
 """
+from __future__ import annotations
 import json
 import logging
 import sqlite3

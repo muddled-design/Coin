@@ -3,8 +3,10 @@ signals/watch.py — "Watch Tomorrow" condition evaluator.
 Identifies signals and thresholds approaching that warrant attention
 at the next market open.
 """
+from __future__ import annotations
 import logging
 from datetime import date, timedelta
+from typing import Optional
 
 from data import market
 
@@ -14,7 +16,7 @@ _URGENCY_RANK = {"HIGH": 0, "MEDIUM": 1, "LOW": 2}
 
 
 def evaluate_watch_conditions(config: dict,
-                               macro_snapshot: dict | None = None) -> list[dict]:
+                               macro_snapshot: Optional[dict] = None) -> list[dict]:
     """
     Returns a list of "watch tomorrow" condition dicts sorted by urgency.
 
@@ -112,7 +114,7 @@ def _check_ticker_moves(config: dict) -> list[dict]:
 
 
 def _check_macro_thresholds(config: dict,
-                             macro_snapshot: dict | None) -> list[dict]:
+                             macro_snapshot: Optional[dict]) -> list[dict]:
     """Flag macro indicators approaching their recession trigger thresholds."""
     results = []
     if not macro_snapshot:

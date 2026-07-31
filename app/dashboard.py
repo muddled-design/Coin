@@ -412,7 +412,7 @@ def get_watch_conditions(config_hash: str) -> list:
 
 def _run_check_now(config: dict) -> dict:
     from reports.weekly import generate_weekly_report
-    report = generate_weekly_report(config)
+    report = generate_weekly_report(config, load_profile())
     st.cache_data.clear()
     return report
 
@@ -536,6 +536,7 @@ div[data-testid="stRadio"] > div > label {
     border-radius: 8px !important; padding: 10px 16px !important;
     cursor: pointer !important; flex: 1 !important;
     text-align: center !important; transition: all 0.15s !important; font-size: 13px !important;
+    white-space: nowrap !important;
 }
 div[data-testid="stRadio"] > div > label:hover {
     border-color: rgba(244,63,94,0.3) !important;
@@ -591,8 +592,12 @@ def _needs_onboarding() -> bool:
     try:
         with open(CONFIG_PATH) as f:
             cfg = yaml.safe_load(f) or {}
-        key = cfg.get("api_keys", {}).get("anthropic", "")
-        return not key or key.startswith("YOUR_")
+        keys = cfg.get("api_keys", {})
+        ant = keys.get("anthropic", "")
+        oai = keys.get("openai", "")
+        has_ant = bool(ant) and not ant.startswith("YOUR_")
+        has_oai = bool(oai) and not oai.startswith("YOUR_")
+        return not (has_ant or has_oai)
     except Exception:
         return True
 
@@ -696,56 +701,63 @@ def _ob_api_keys() -> None:
         'These connect Coin to live data. All have a free tier.</div>',
         unsafe_allow_html=True,
     )
-    with st.form("ob_api_form"):
-        # ── AI Provider selection ──────────────────────────────────────────────
+
+    # ── Provider + AI key — OUTSIDE form so radio change is instantly reactive ──
+    st.markdown(
+        '<div style="font-size:13px;font-weight:600;margin-bottom:8px;">'
+        'AI Provider <span class="tag-req">Required</span></div>',
+        unsafe_allow_html=True,
+    )
+    if "ob_provider_radio" not in st.session_state:
+        st.session_state["ob_provider_radio"] = "anthropic"
+    ai_provider = st.radio(
+        "AI Provider",
+        ["anthropic", "openai"],
+        format_func=lambda p: "Anthropic (Claude)" if p == "anthropic" else "OpenAI (GPT-4o)",
+        horizontal=True,
+        label_visibility="collapsed",
+        key="ob_provider_radio",
+    )
+
+    if ai_provider == "anthropic":
         st.markdown(
-            '<div style="font-size:13px;font-weight:600;margin-bottom:8px;">'
-            'AI Provider <span class="tag-req">Required</span></div>',
+            '<div style="font-size:13px;font-weight:600;margin:10px 0 6px 0;">'
+            'Anthropic API Key</div>',
             unsafe_allow_html=True,
         )
-        ai_provider = st.radio(
-            "AI Provider",
-            ["anthropic", "openai"],
-            index=0 if st.session_state.get("ob_ai_provider", "anthropic") == "anthropic" else 1,
-            format_func=lambda p: "Anthropic (Claude Haiku + Sonnet)" if p == "anthropic" else "OpenAI (GPT-4o-mini + GPT-4o)",
-            horizontal=True,
+        ai_key_val = st.text_input(
+            "Anthropic key", type="password", placeholder="sk-ant-...",
             label_visibility="collapsed",
+            key="ob_anthropic_key_input",
+        )
+        st.markdown(
+            '<p class="field-hint">Get your key at '
+            '<a href="https://console.anthropic.com" target="_blank">console.anthropic.com</a> — '
+            'uses Claude Haiku for summaries, Sonnet for analysis</p>',
+            unsafe_allow_html=True,
+        )
+    else:
+        st.markdown(
+            '<div style="font-size:13px;font-weight:600;margin:10px 0 6px 0;">'
+            'OpenAI API Key</div>',
+            unsafe_allow_html=True,
+        )
+        ai_key_val = st.text_input(
+            "OpenAI key", type="password", placeholder="sk-proj-...",
+            label_visibility="collapsed",
+            key="ob_openai_key_input",
+        )
+        st.markdown(
+            '<p class="field-hint">Get your key at '
+            '<a href="https://platform.openai.com/api-keys" target="_blank">platform.openai.com</a> — '
+            'uses GPT-4o-mini for summaries, GPT-4o for analysis</p>',
+            unsafe_allow_html=True,
         )
 
-        if ai_provider == "anthropic":
-            st.markdown(
-                '<div style="font-size:13px;font-weight:600;margin:10px 0 6px 0;">'
-                'Anthropic API Key</div>',
-                unsafe_allow_html=True,
-            )
-            ai_key = st.text_input(
-                "Anthropic key", type="password", placeholder="sk-ant-...",
-                value=st.session_state.get("ob_anthropic_key", ""),
-                label_visibility="collapsed",
-            )
-            st.markdown(
-                '<p class="field-hint">Get your key at '
-                '<a href="https://console.anthropic.com" target="_blank">console.anthropic.com</a></p>',
-                unsafe_allow_html=True,
-            )
-        else:
-            st.markdown(
-                '<div style="font-size:13px;font-weight:600;margin:10px 0 6px 0;">'
-                'OpenAI API Key</div>',
-                unsafe_allow_html=True,
-            )
-            ai_key = st.text_input(
-                "OpenAI key", type="password", placeholder="sk-...",
-                value=st.session_state.get("ob_openai_key", ""),
-                label_visibility="collapsed",
-            )
-            st.markdown(
-                '<p class="field-hint">Get your key at '
-                '<a href="https://platform.openai.com/api-keys" target="_blank">platform.openai.com</a></p>',
-                unsafe_allow_html=True,
-            )
+    st.markdown('<div style="height:10px;"></div>', unsafe_allow_html=True)
 
-        st.markdown('<div style="height:6px;"></div>', unsafe_allow_html=True)
+    # ── FRED + NewsAPI inside form (no reactivity needed) ─────────────────────
+    with st.form("ob_api_form"):
         st.markdown(
             '<div style="font-size:13px;font-weight:600;margin-bottom:6px;">'
             'FRED <span class="tag-req">Required</span></div>',
@@ -759,7 +771,7 @@ def _ob_api_keys() -> None:
         st.markdown(
             '<p class="field-hint">Free key at '
             '<a href="https://fred.stlouisfed.org/docs/api/api_key.html" target="_blank">'
-            'fred.stlouisfed.org</a> — takes 30 seconds</p>',
+            'fred.stlouisfed.org</a> — takes 30 seconds. Powers unemployment + yield curve data.</p>',
             unsafe_allow_html=True,
         )
         st.markdown(
@@ -768,13 +780,14 @@ def _ob_api_keys() -> None:
             unsafe_allow_html=True,
         )
         news = st.text_input(
-            "NewsAPI", placeholder="Leave blank to skip",
+            "NewsAPI", placeholder="Leave blank to use RSS feeds only",
             value=st.session_state.get("ob_news_key", ""),
             label_visibility="collapsed",
         )
         st.markdown(
             '<p class="field-hint">Free key at '
-            '<a href="https://newsapi.org" target="_blank">newsapi.org</a></p>',
+            '<a href="https://newsapi.org" target="_blank">newsapi.org</a>. '
+            'Adds keyword search on top of RSS feeds.</p>',
             unsafe_allow_html=True,
         )
         st.markdown('<div style="margin-top:4px;"></div>', unsafe_allow_html=True)
@@ -788,15 +801,18 @@ def _ob_api_keys() -> None:
         st.session_state["ob_step"] = 0
         st.rerun()
     if nxt:
-        if not ai_key.strip():
+        if ai_provider == "anthropic":
+            ai_key = st.session_state.get("ob_anthropic_key_input", "").strip()
+        else:
+            ai_key = st.session_state.get("ob_openai_key_input", "").strip()
+        if not ai_key:
             label = "Anthropic" if ai_provider == "anthropic" else "OpenAI"
             st.error(f"{label} API key is required.")
         elif not fred.strip():
             st.error("FRED API key is required.")
         else:
-            st.session_state["ob_ai_provider"]   = ai_provider
-            st.session_state["ob_anthropic_key"] = ai_key.strip() if ai_provider == "anthropic" else ""
-            st.session_state["ob_openai_key"]    = ai_key.strip() if ai_provider == "openai"    else ""
+            st.session_state["ob_anthropic_key"] = ai_key if ai_provider == "anthropic" else ""
+            st.session_state["ob_openai_key"]    = ai_key if ai_provider == "openai"    else ""
             st.session_state["ob_fred_key"]      = fred.strip()
             st.session_state["ob_news_key"]      = news.strip()
             st.session_state["ob_step"] = 2
@@ -811,57 +827,78 @@ def _ob_plan() -> None:
         'Define the capital you\'re deploying and your weekly rhythm.</div>',
         unsafe_allow_html=True,
     )
-    with st.form("ob_plan_form"):
-        total_capital = st.number_input(
-            "Total capital to deploy ($)",
-            value=st.session_state.get("ob_total_capital", 240000),
-            min_value=1000, step=5000,
-            help="Total you plan to invest over the full plan, including recession reserve.",
+
+    # All inputs outside the form so the summary card updates on every change
+    total_capital = st.number_input(
+        "Total capital to deploy ($)",
+        value=st.session_state.get("ob_total_capital", 100000),
+        min_value=1000, step=5000,
+        key="ob_total_capital_input",
+        help="Total you plan to invest over the full plan, including recession reserve.",
+    )
+
+    suggested_reserve = round((total_capital * 0.125) / 1000) * 1000
+    override = st.checkbox(
+        "Override suggested recession reserve",
+        value=st.session_state.get("ob_override_reserve", False),
+        key="ob_override_reserve_input",
+    )
+    if override:
+        recession_reserve = st.number_input(
+            "Recession reserve ($)",
+            value=st.session_state.get("ob_recession_reserve", suggested_reserve),
+            min_value=0, step=1000,
+            key="ob_recession_reserve_input",
+            help="Held in SGOV/cash. Only deployed when recession signals fire.",
         )
-        suggested_reserve = round((total_capital * 0.125) / 1000) * 1000
-        override = st.checkbox(
-            "Override suggested recession reserve",
-            value=st.session_state.get("ob_override_reserve", False),
-        )
-        if override:
-            recession_reserve = st.number_input(
-                "Recession reserve ($)",
-                value=st.session_state.get("ob_recession_reserve", suggested_reserve),
-                min_value=0, step=1000,
-                help="Held in SGOV/cash. Only deployed when recession signals fire.",
-            )
-        else:
-            recession_reserve = suggested_reserve
-            st.markdown(
-                f'<div style="font-size:12px;color:rgba(255,255,255,0.35);margin:-4px 0 16px 0;">'
-                f'Suggested recession reserve (12.5%): '
-                f'<span style="color:#fb7185;font-weight:600;">${suggested_reserve:,.0f}</span></div>',
-                unsafe_allow_html=True,
-            )
-        weekly_amount = st.number_input(
-            "Weekly base deployment ($)",
-            value=st.session_state.get("ob_weekly_amount", 10000),
-            min_value=100, step=500,
-            help="Normal week amount. Dip multipliers (1.5×–2.5×) scale this automatically.",
-        )
-        total_weeks = st.number_input(
-            "Plan duration (weeks)",
-            value=st.session_state.get("ob_total_weeks", 36),
-            min_value=4, max_value=104, step=4,
-        )
-        end_date = _date.today() + _td(weeks=int(total_weeks))
+    else:
+        recession_reserve = suggested_reserve
         st.markdown(
-            f'<div style="font-size:12px;color:rgba(255,255,255,0.35);margin:-4px 0 16px 0;">'
-            f'Ends approximately <span style="color:rgba(255,255,255,0.6);">'
-            f'{end_date.strftime("%-d %b %Y")}</span></div>',
+            f'<div style="font-size:12px;color:rgba(255,255,255,0.35);margin:-4px 0 12px 0;">'
+            f'Suggested reserve (12.5%): '
+            f'<span style="color:#fb7185;font-weight:600;">${suggested_reserve:,.0f}</span></div>',
             unsafe_allow_html=True,
         )
-        st.markdown('<div style="margin-top:4px;"></div>', unsafe_allow_html=True)
-        c1, c2 = st.columns([1, 2])
-        with c1:
-            back = st.form_submit_button("← Back", use_container_width=True)
-        with c2:
-            nxt = st.form_submit_button("Next →", type="primary", use_container_width=True)
+
+    total_weeks = st.number_input(
+        "Plan duration (weeks)",
+        value=st.session_state.get("ob_total_weeks", 36),
+        min_value=4, max_value=104, step=4,
+        key="ob_total_weeks_input",
+    )
+
+    # Live summary card — recomputes on every widget change
+    end_date      = _date.today() + _td(weeks=int(total_weeks))
+    deployable    = max(0, int(total_capital) - int(recession_reserve))
+    weekly_amount = int(deployable / max(1, int(total_weeks)))
+
+    st.markdown(
+        f'<div style="'
+        f'background:rgba(99,102,241,0.08);border:1px solid rgba(99,102,241,0.25);'
+        f'border-radius:10px;padding:14px 18px;margin:12px 0 16px 0;'
+        f'display:flex;justify-content:space-between;align-items:center;">'
+        f'<div>'
+        f'<div style="font-size:10px;font-weight:700;letter-spacing:1px;'
+        f'text-transform:uppercase;opacity:0.4;margin-bottom:4px;">Weekly Deployment</div>'
+        f'<div style="font-size:28px;font-weight:700;color:#a5b4fc;letter-spacing:-0.5px;">'
+        f'${weekly_amount:,.0f}</div>'
+        f'</div>'
+        f'<div style="text-align:right;">'
+        f'<div style="font-size:10px;font-weight:700;letter-spacing:1px;'
+        f'text-transform:uppercase;opacity:0.4;margin-bottom:4px;">Plan End</div>'
+        f'<div style="font-size:18px;font-weight:600;">{end_date.strftime("%-d %b %Y")}</div>'
+        f'<div style="font-size:11px;opacity:0.35;margin-top:2px;">'
+        f'${deployable:,.0f} deployable over {int(total_weeks)} weeks</div>'
+        f'</div>'
+        f'</div>',
+        unsafe_allow_html=True,
+    )
+
+    c1, c2 = st.columns([1, 2])
+    with c1:
+        back = st.button("← Back", use_container_width=True, key="ob_plan_back")
+    with c2:
+        nxt = st.button("Next →", type="primary", use_container_width=True, key="ob_plan_next")
 
     if back:
         st.session_state["ob_step"] = 1
@@ -870,10 +907,60 @@ def _ob_plan() -> None:
         st.session_state["ob_total_capital"]     = int(total_capital)
         st.session_state["ob_recession_reserve"] = int(recession_reserve)
         st.session_state["ob_override_reserve"]  = override
-        st.session_state["ob_weekly_amount"]     = int(weekly_amount)
+        st.session_state["ob_weekly_amount"]     = weekly_amount
         st.session_state["ob_total_weeks"]       = int(total_weeks)
+        st.session_state.pop("ob_tickers_raw", None)
         st.session_state["ob_step"] = 3
         st.rerun()
+
+
+_RISK_DEFAULT_TICKERS = {
+    "conservative":        ["BND", "GLD", "VOO", "VHT", "XLP"],
+    "moderate":            ["VOO", "BND", "GLD", "VHT", "XLP", "EFA"],
+    "moderate-aggressive": ["VOO", "QQQ", "VHT", "XLP", "XLE", "GLD", "BND", "EFA", "NVDA"],
+    "aggressive":          ["VOO", "QQQ", "NVDA", "XLE", "XOM", "CVX", "GLD", "EFA"],
+}
+
+
+def _suggest_tickers_ai(risk: str, weekly: int, weeks: int) -> list[str]:
+    """Ask the AI to suggest a ticker list. Returns list or empty on failure."""
+    ai_provider = st.session_state.get("ob_ai_provider", "anthropic")
+    ai_key = st.session_state.get(
+        "ob_anthropic_key" if ai_provider == "anthropic" else "ob_openai_key", ""
+    )
+    if not ai_key:
+        return []
+    try:
+        from ai.analyzer import _anthropic_tool_call, _openai_tool_call
+        prompt = (
+            f"Suggest 7-10 ETF/stock tickers for a personal DCA investment plan.\n"
+            f"Risk tolerance: {risk}\n"
+            f"Weekly deployment: ${weekly:,} over {weeks} weeks\n"
+            f"Focus on: diversified ETFs, some sector tilts, defensive positions appropriate for the risk level.\n"
+            f"Return only US-listed tickers (VOO, QQQ, GLD, BND, etc). No mutual funds."
+        )
+        system = "You are a portfolio construction assistant. Return a clean JSON list of ticker symbols."
+        schema = {
+            "description": "Suggest tickers for a DCA plan",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "tickers": {"type": "array", "items": {"type": "string"}},
+                },
+                "required": ["tickers"],
+            },
+        }
+        if ai_provider == "openai":
+            result = _openai_tool_call(ai_key, system, prompt,
+                                       tool_name="suggest_tickers", tool_schema=schema,
+                                       model="fast", max_tokens=200)
+        else:
+            result = _anthropic_tool_call(ai_key, system, prompt,
+                                          tool_name="suggest_tickers", tool_schema=schema,
+                                          model="fast", max_tokens=200)
+        return [t.strip().upper() for t in result.get("tickers", []) if t.strip()]
+    except Exception:
+        return []
 
 
 def _ob_profile() -> None:
@@ -884,6 +971,13 @@ def _ob_profile() -> None:
         'Used to calculate position sizes and flag concentration risks.</div>',
         unsafe_allow_html=True,
     )
+
+    # Seed tickers from risk defaults on first visit to this step
+    if "ob_tickers_raw" not in st.session_state:
+        default_risk = st.session_state.get("ob_risk", "moderate-aggressive")
+        defaults = _RISK_DEFAULT_TICKERS.get(default_risk, _RISK_DEFAULT_TICKERS["moderate-aggressive"])
+        st.session_state["ob_tickers_raw"] = "\n".join(defaults)
+
     with st.form("ob_profile_form"):
         existing_value = st.number_input(
             "Existing portfolio total value ($)",
@@ -891,43 +985,53 @@ def _ob_profile() -> None:
             min_value=0, step=5000,
             help="Combined value of all current holdings — 401k, brokerage, etc.",
         )
-        st.markdown(
-            '<div style="font-size:13px;font-weight:600;margin:4px 0 8px 0;">Risk tolerance</div>',
-            unsafe_allow_html=True,
-        )
-        risk = st.radio(
-            "Risk tolerance", _risk_opts,
-            index=_risk_opts.index(st.session_state.get("ob_risk", "moderate")),
-            horizontal=True, label_visibility="collapsed",
+        risk = st.selectbox(
+            "Risk tolerance",
+            _risk_opts,
+            index=_risk_opts.index(st.session_state.get("ob_risk", "moderate-aggressive")),
         )
         st.markdown(
             '<div style="font-size:13px;font-weight:600;margin:16px 0 4px 0;">'
-            'Tickers to track in your plan</div>'
+            'Tickers to track</div>'
             '<div style="font-size:12px;color:rgba(255,255,255,0.35);margin-bottom:8px;">'
-            'One per line — weekly deployment will be spread across these positions.</div>',
+            'Weekly deployment is spread across these. Pre-filled for your risk profile — edit freely.</div>',
             unsafe_allow_html=True,
         )
         tickers_raw = st.text_area(
             "Tickers", label_visibility="collapsed",
-            value=st.session_state.get("ob_tickers_raw", "VOO\nQQQ\nVHT\nXLP\nXLE\nGLD\nBND"),
-            height=140, placeholder="e.g.\nVOO\nQQQ\nGLD",
+            value=st.session_state.get("ob_tickers_raw", "VOO\nQQQ\nGLD\nBND"),
+            height=140, placeholder="One ticker per line, e.g.\nVOO\nQQQ\nGLD",
         )
-        st.markdown('<div style="margin-top:4px;"></div>', unsafe_allow_html=True)
-        c1, c2 = st.columns([1, 2])
-        with c1:
+        c_back, c_ai, c_next = st.columns([1, 1, 2])
+        with c_back:
             back = st.form_submit_button("← Back", use_container_width=True)
-        with c2:
+        with c_ai:
+            ai_suggest = st.form_submit_button("AI Suggest", use_container_width=True,
+                                               help="Ask the AI to suggest tickers for your risk profile")
+        with c_next:
             nxt = st.form_submit_button("Review →", type="primary", use_container_width=True)
-
-    # Ticker pills preview (from previous submission)
-    prev = st.session_state.get("ob_tickers", [])
-    if prev:
-        pills = "".join(f'<span class="ticker-pill">{t}</span>' for t in prev)
-        st.markdown(f'<div style="margin-top:10px;">{pills}</div>', unsafe_allow_html=True)
 
     if back:
         st.session_state["ob_step"] = 2
         st.rerun()
+
+    if ai_suggest:
+        weekly = st.session_state.get("ob_weekly_amount", 10000)
+        weeks  = st.session_state.get("ob_total_weeks", 36)
+        with st.spinner("Asking AI for ticker suggestions..."):
+            suggested = _suggest_tickers_ai(risk, weekly, weeks)
+        if suggested:
+            st.session_state["ob_tickers_raw"] = "\n".join(suggested)
+            st.session_state["ob_risk"] = risk
+            st.success(f"Suggested: {', '.join(suggested)} — edit above if needed, then click Review →")
+        else:
+            # Fallback to risk-profile defaults
+            defaults = _RISK_DEFAULT_TICKERS.get(risk, _RISK_DEFAULT_TICKERS["moderate-aggressive"])
+            st.session_state["ob_tickers_raw"] = "\n".join(defaults)
+            st.session_state["ob_risk"] = risk
+            st.info(f"Using defaults for {risk}: {', '.join(defaults)}")
+        st.rerun()
+
     if nxt:
         tickers = [t.strip().upper() for t in tickers_raw.splitlines() if t.strip()]
         if not tickers:
@@ -1128,6 +1232,7 @@ with st.sidebar:
         with st.spinner("Fetching market data..."):
             try:
                 _run_check_now(config)
+                st.session_state.pop("config_changed", None)
                 st.success("Done.")
                 st.rerun()
             except Exception as e:
@@ -1161,6 +1266,15 @@ if page == "This Week":
                 _save_start_date(chosen)
                 st.rerun()
         st.stop()
+
+    # Auto-refresh report when settings changed since last run
+    if st.session_state.get("config_changed"):
+        with st.spinner("Settings changed — refreshing report..."):
+            try:
+                _run_check_now(config)
+                st.session_state.pop("config_changed", None)
+            except Exception as e:
+                st.error(f"Failed to refresh: {e}")
 
     report = get_latest_report()
 
@@ -1224,6 +1338,11 @@ if page == "This Week":
 
     # ── Trades ────────────────────────────────────────────────────────────────
     st.markdown('<div class="section-label">Trades</div>', unsafe_allow_html=True)
+    buy_reasoning = report.get("buy_reasoning", "")
+    if buy_reasoning:
+        st.caption(buy_reasoning)
+    else:
+        st.caption("Allocations based on current plan phase. Run a fresh check to get AI-adjusted allocations for your holdings.")
     positions = report.get("positions", {})
     if positions:
         df_trades = pd.DataFrame([{
@@ -1348,9 +1467,13 @@ if page == "This Week":
             badge_style = _URGENCY_BADGE.get(urgency, _URGENCY_BADGE["LOW"])[0]
             wc = sig.get("weekly_change", 0)
             dd = sig.get("drawdown", 0)
-            wc_str = f"{wc:+.1f}% wk" if wc else ""
-            dd_str = f"{dd:.1f}% from high" if dd else ""
-            meta = " · ".join(x for x in [wc_str, dd_str] if x)
+            trim_val = sig.get("trim_value", 0)
+            account = sig.get("account", "")
+            wc_str   = f"{wc:+.1f}% wk" if wc else ""
+            dd_str   = f"{dd:.1f}% from high" if dd else ""
+            trim_str = f"${trim_val:,.0f} to sell" if trim_val > 0 else ""
+            acct_str = account if account else ""
+            meta = " · ".join(x for x in [wc_str, dd_str, trim_str, acct_str] if x)
             st.markdown(f"""
 <div class="signal-card" style="background:{bg};border-color:{border};">
   <div class="signal-card-header">
@@ -1555,6 +1678,13 @@ elif page == "Plan Overview":
     st.title("Plan Overview")
     _last_updated_bar(_rpt.get("_db_created_at", "") if _rpt else "")
 
+    if st.session_state.get("config_changed"):
+        st.warning(
+            "Your plan settings changed since this report was generated. "
+            "Click **↻ Run Check Now** in the sidebar to refresh.",
+            icon="⚠️",
+        )
+
     from signals.portfolio import get_plan_progress, calculate_current_week
 
     @st.cache_data(ttl=60)
@@ -1663,7 +1793,7 @@ elif page == "Plan Overview":
                         close = close.squeeze()
                     vals = close.values
                     raw_hists[ticker] = (hist.index, vals)
-                    if len(vals) > 0 and vals[0] > 0:
+                    if len(vals) > 0 and float(vals.flat[0]) > 0:
                         norm_data[ticker] = vals / vals[0] * 100
 
             if norm_data:
@@ -1724,84 +1854,83 @@ elif page == "Settings":
     from datetime import date as _date
     st.title("Settings")
 
-    # ── Plan setup ────────────────────────────────────────────────────────────
-    from app.settings_plan import render_plan_settings
-    render_plan_settings(config, load_profile())
+    tab_plan, tab_portfolio, tab_system = st.tabs(["Investment Plan", "Portfolio & Risk", "System"])
 
-    st.divider()
+    # ── Tab 1: Investment Plan ────────────────────────────────────────────────
+    with tab_plan:
+        from app.settings_plan import render_plan_settings
+        render_plan_settings(config, load_profile())
 
-    # ── AI Provider ───────────────────────────────────────────────────────────
-    st.markdown("### AI Provider")
-    st.caption("Choose which AI model powers news summaries, signal scoring, and plan analysis.")
+    # ── Tab 2: Portfolio & Risk ───────────────────────────────────────────────
+    with tab_portfolio:
+        profile = load_profile()
+        from app.settings_holdings import render_holdings_settings
+        render_holdings_settings(config, profile)
 
-    cur_provider = config.get("ai_provider", "anthropic")
-    cur_ant_key  = api_keys.get("anthropic", "")
-    cur_oai_key  = api_keys.get("openai", "")
+    # ── Tab 3: System ─────────────────────────────────────────────────────────
+    with tab_system:
+        st.markdown("#### AI Provider")
+        st.caption("Choose which AI model powers news summaries, signal scoring, and plan analysis.")
 
-    with st.form("ai_provider_form"):
-        new_provider = st.radio(
-            "Provider",
-            ["anthropic", "openai"],
-            index=0 if cur_provider == "anthropic" else 1,
-            format_func=lambda p: "Anthropic (Claude)" if p == "anthropic" else "OpenAI (GPT-4o)",
-            horizontal=True,
-        )
+        cur_provider = config.get("ai_provider", "anthropic")
+        cur_ant_key  = api_keys.get("anthropic", "")
+        cur_oai_key  = api_keys.get("openai", "")
 
-        col_a, col_b = st.columns(2)
-        with col_a:
-            new_ant_key = st.text_input(
-                "Anthropic API key",
-                value=cur_ant_key,
-                type="password",
-                placeholder="sk-ant-...",
-                help="console.anthropic.com — uses claude-haiku for summaries, claude-sonnet for scoring",
-            )
-        with col_b:
-            new_oai_key = st.text_input(
-                "OpenAI API key",
-                value=cur_oai_key,
-                type="password",
-                placeholder="sk-...",
-                help="platform.openai.com — uses gpt-4o-mini for summaries, gpt-4o for scoring",
+        with st.form("ai_provider_form"):
+            new_provider = st.radio(
+                "Provider",
+                ["anthropic", "openai"],
+                index=0 if cur_provider == "anthropic" else 1,
+                format_func=lambda p: "Anthropic (Claude)" if p == "anthropic" else "OpenAI (GPT-4o)",
+                horizontal=True,
             )
 
-        active_model = (
-            "claude-haiku-4-5 (summary) · claude-sonnet-4-6 (scoring)"
-            if new_provider == "anthropic"
-            else "gpt-4o-mini (summary) · gpt-4o (scoring)"
-        )
-        st.caption(f"Active models: {active_model}")
+            col_a, col_b = st.columns(2)
+            with col_a:
+                new_ant_key = st.text_input(
+                    "Anthropic API key",
+                    value=cur_ant_key,
+                    type="password",
+                    placeholder="sk-ant-...",
+                    help="console.anthropic.com — uses claude-haiku for summaries, claude-sonnet for scoring",
+                )
+            with col_b:
+                new_oai_key = st.text_input(
+                    "OpenAI API key",
+                    value=cur_oai_key,
+                    type="password",
+                    placeholder="sk-...",
+                    help="platform.openai.com — uses gpt-4o-mini for summaries, gpt-4o for scoring",
+                )
 
-        if st.form_submit_button("Save AI Settings", type="primary"):
-            with open(CONFIG_PATH) as _f:
-                _cfg = yaml.safe_load(_f)
-            _cfg["ai_provider"] = new_provider
-            _cfg.setdefault("api_keys", {})["anthropic"] = new_ant_key
-            _cfg["api_keys"]["openai"] = new_oai_key
-            with open(CONFIG_PATH, "w") as _f:
-                yaml.dump(_cfg, _f, default_flow_style=False, allow_unicode=True)
-            st.cache_data.clear()
-            provider_label = "Anthropic (Claude)" if new_provider == "anthropic" else "OpenAI (GPT-4o)"
-            st.success(f"AI provider set to {provider_label}.")
-            st.rerun()
+            active_model = (
+                "claude-haiku-4-5 (summary) · claude-sonnet-4-6 (scoring)"
+                if new_provider == "anthropic"
+                else "gpt-4o-mini (summary) · gpt-4o (scoring)"
+            )
+            st.caption(f"Active models: {active_model}")
 
-    st.divider()
+            if st.form_submit_button("Save AI Settings", type="primary"):
+                with open(CONFIG_PATH) as _f:
+                    _cfg = yaml.safe_load(_f)
+                _cfg["ai_provider"] = new_provider
+                _cfg.setdefault("api_keys", {})["anthropic"] = new_ant_key
+                _cfg["api_keys"]["openai"] = new_oai_key
+                with open(CONFIG_PATH, "w") as _f:
+                    yaml.dump(_cfg, _f, default_flow_style=False, allow_unicode=True)
+                st.cache_data.clear()
+                provider_label = "Anthropic (Claude)" if new_provider == "anthropic" else "OpenAI (GPT-4o)"
+                st.success(f"AI provider set to {provider_label}.")
+                st.rerun()
 
-    # ── Financial profile ─────────────────────────────────────────────────────
-    profile = load_profile()
-    from app.settings_holdings import render_holdings_settings
-    render_holdings_settings(config, profile)
+        st.divider()
 
-    st.divider()
+        from app.settings_signals import render_signals_settings, render_alerts_settings
+        render_signals_settings(config)
 
-    # ── Signal thresholds ─────────────────────────────────────────────────────
-    from app.settings_signals import render_signals_settings, render_alerts_settings
-    render_signals_settings(config)
+        st.divider()
 
-    st.divider()
-
-    # ── Alerts & schedule ─────────────────────────────────────────────────────
-    render_alerts_settings(config)
+        render_alerts_settings(config)
 
 
 # ── Auto-refresh ──────────────────────────────────────────────────────────────

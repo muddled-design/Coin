@@ -2,9 +2,13 @@
 reports/weekly.py — Assembles the full Monday morning action report.
 Orchestrates all data fetching, signal analysis, and report generation.
 """
+from __future__ import annotations
 import logging
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
+from pathlib import Path
+
+import yaml
 
 from data import market, macro, news, db
 from signals import dip_trigger, recession, portfolio
@@ -13,12 +17,25 @@ from ai import analyzer
 
 logger = logging.getLogger(__name__)
 
+_PROFILE_PATH = Path(__file__).parent.parent / "profile.yaml"
 
-def generate_weekly_report(config: dict) -> dict:
+
+def _load_profile() -> dict:
+    try:
+        with open(_PROFILE_PATH) as f:
+            return yaml.safe_load(f) or {}
+    except Exception:
+        return {}
+
+
+def generate_weekly_report(config: dict, profile: dict = None) -> dict:
     """
     Orchestrates all data fetching and analysis. Returns full report dict.
     Called every Monday at the configured time.
     """
+    if profile is None:
+        profile = _load_profile()
+
     logger.info("Generating weekly report...")
     now = datetime.now(timezone.utc)
     api_keys = config.get("api_keys", {})
@@ -104,12 +121,50 @@ def generate_weekly_report(config: dict) -> dict:
         provider=ai_provider,
     )
 
-    current_phase = dip_trigger.get_current_phase(current_week, config)
-    allocations = dip_trigger.get_phase_allocations(current_week, config)
-    deploy_total = dip_info["deploy_amount"]
-    plan_tickers = config.get("tickers", {}).get("plan_positions", [])
-    plan_prices = {t: prices.get(t, 0) for t in plan_tickers}
-    positions = portfolio.get_position_deploy_amounts(deploy_total, allocations, plan_prices)
+    current_phase    = dip_trigger.get_current_phase(current_week, config)
+    phase_target     = dip_trigger.get_phase_allocations(current_week, config)
+    deploy_total     = dip_info["deploy_amount"]
+    plan_tickers     = config.get("tickers", {}).get("plan_positions", [])
+    plan_prices      = {t: prices.get(t, 0) for t in plan_tickers}
+    ai_provider      = config.get("ai_provider", "anthropic")
+    ai_key           = api_keys.get(ai_provider, "") or api_keys.get("anthropic", "")
+
+    signals_for_alloc = {
+        "dip_tier":           dip_info["label"],
+        "multiplier":         dip_info["multiplier"],
+        "risk_level":         ai_score.get("risk_level", "MEDIUM"),
+        "recession_triggers": recession_status["triggers_firing"],
+        "weekly_drop":        spy_change,
+        "risk_tolerance":     profile.get("risk_tolerance", "moderate"),
+        "news_summary":       news_summary,
+    }
+
+    ai_alloc = analyzer.get_ai_buy_allocations(
+        deploy_total  = deploy_total,
+        profile       = profile,
+        phase_target  = phase_target,
+        signals       = signals_for_alloc,
+        api_key       = ai_key,
+        config        = config,
+        provider      = ai_provider,
+    )
+
+    buy_reasoning = ""
+    if ai_alloc:
+        buy_reasoning = ai_alloc.get("summary", "")
+        positions = {}
+        for ticker, alloc in ai_alloc["allocations"].items():
+            price = prices.get(ticker, 0)
+            approx_shares = round(alloc["dollar_amount"] / price, 4) if price > 0 else 0
+            positions[ticker] = {
+                "pct":           alloc["pct"],
+                "dollar_amount": alloc["dollar_amount"],
+                "approx_shares": approx_shares,
+                "price":         price,
+            }
+    else:
+        # Fallback: hardcoded phase allocations
+        positions = portfolio.get_position_deploy_amounts(deploy_total, phase_target, plan_prices)
 
     report = {
         "generated_at": now.isoformat(),
@@ -138,6 +193,7 @@ def generate_weekly_report(config: dict) -> dict:
             "alert_level": recession_status["alert_level"],
         },
         "positions": positions,
+        "buy_reasoning": buy_reasoning,
         "news_summary": news_summary,
         "headlines": headlines[:10],
         "risk_level": ai_score.get("risk_level", "MEDIUM"),

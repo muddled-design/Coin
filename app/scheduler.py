@@ -81,9 +81,12 @@ def run_intraday_flash_check(config: dict) -> None:
 
     from reports.weekly import generate_weekly_report
     from app.notifier import send_notification, send_weekly_alert
+    import yaml as _yaml
+    _profile_path = Path(__file__).parent.parent / "profile.yaml"
+    _profile = _yaml.safe_load(_profile_path.read_text()) if _profile_path.exists() else {}
 
     try:
-        report = generate_weekly_report(config)
+        report = generate_weekly_report(config, _profile)
         send_weekly_alert(report)
         send_notification(
             "Flash Crash Alert",
@@ -167,6 +170,16 @@ def run_daily_check(config: dict) -> None:
 
     alert_level = recession_status["alert_level"]
     triggers = recession_status["triggers_firing"]
+
+    # Compute AI recession concern level and persist to profile
+    try:
+        from signals.recession_concern import compute_recession_concern, save_concern_to_profile
+        concern = compute_recession_concern(recession_status, config, api_key="")
+        save_concern_to_profile(concern)
+        _update_state({"recession_concern": concern})
+        logger.info(f"Recession concern computed: {concern['level']}")
+    except Exception as e:
+        logger.error(f"Recession concern computation failed: {e}")
 
     # Send notification if alert level is elevated
     if alert_level == "RED":
@@ -288,9 +301,13 @@ def run_weekly_report(config: dict) -> None:
 
     from reports.weekly import generate_weekly_report
     from app.notifier import send_weekly_alert
+    import yaml as _yaml
+    from pathlib import Path as _Path
+    _profile_path = _Path(__file__).parent.parent / "profile.yaml"
+    _profile = _yaml.safe_load(_profile_path.read_text()) if _profile_path.exists() else {}
 
     try:
-        report = generate_weekly_report(config)
+        report = generate_weekly_report(config, _profile)
         send_weekly_alert(report)
         _update_state({
             "latest_report": report,

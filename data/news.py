@@ -1,6 +1,7 @@
 """
 data/news.py — Financial news from RSS feeds and NewsAPI.
 """
+from __future__ import annotations
 import logging
 from datetime import datetime, timezone, timedelta
 from email.utils import parsedate_to_datetime
@@ -41,8 +42,8 @@ def fetch_rss_headlines(feeds: list[dict], hours: int = 24) -> list[dict]:
             feed = feedparser.parse(url)
             for entry in feed.entries:
                 pub = _parse_published(entry)
-                if pub is None or pub < cutoff:
-                    continue  # Too old or unparseable date
+                if pub is not None and pub < cutoff:
+                    continue  # Too old
                 articles.append({
                     "title": getattr(entry, "title", ""),
                     "summary": getattr(entry, "summary", "")[:500],

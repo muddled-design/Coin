@@ -4,6 +4,7 @@ app/settings_plan.py — Smart Plan Calculator settings module.
 Exports a single callable: render_plan_settings(config, profile)
 Drop this in place of the "Plan Timeline" section in the Settings page.
 """
+from __future__ import annotations
 import streamlit as st
 import yaml
 from pathlib import Path
@@ -164,6 +165,35 @@ def render_plan_settings(config: dict, profile: dict) -> None:
     # Detect matching preset label
     current_preset = _WEEKS_TO_LABEL.get(cfg_total_weeks, "Custom")
 
+    # ── Timeframe presets (outside form — reactive on change) ─────────────────
+    st.markdown(
+        '<div class="section-label" style="margin-top: 4px;">Timeframe</div>',
+        unsafe_allow_html=True,
+    )
+
+    preset_choice = st.radio(
+        "Duration preset",
+        options=_PRESET_LABELS,
+        index=_PRESET_LABELS.index(current_preset),
+        horizontal=True,
+        label_visibility="collapsed",
+        key="plan_preset_choice",
+    )
+
+    if preset_choice == "Custom":
+        total_weeks = st.number_input(
+            "Custom weeks",
+            value=cfg_total_weeks,
+            min_value=4,
+            max_value=156,
+            step=1,
+            help="Number of weeks in your plan (4 – 156).",
+            key="plan_custom_weeks",
+        )
+    else:
+        total_weeks = _PRESET_WEEKS[preset_choice]
+        st.caption(f"Fixed at **{total_weeks} weeks** for the {preset_choice} preset.")
+
     # ── Form ──────────────────────────────────────────────────────────────────
     with st.form("plan_setup_form"):
 
@@ -172,7 +202,7 @@ def render_plan_settings(config: dict, profile: dict) -> None:
             '<div class="section-label">Capital</div>',
             unsafe_allow_html=True,
         )
-        cap_col, res_col, dep_col = st.columns(3)
+        cap_col, res_col = st.columns(2)
 
         with cap_col:
             total_capital = st.number_input(
@@ -196,43 +226,10 @@ def render_plan_settings(config: dict, profile: dict) -> None:
                 ),
             )
 
-        with dep_col:
-            deployable = max(0.0, float(total_capital) - float(recession_reserve))
-            st.markdown(
-                _deployable_html(deployable),
-                unsafe_allow_html=True,
-            )
+        deployable = max(0.0, float(total_capital) - float(recession_reserve))
+        st.markdown(_deployable_html(deployable), unsafe_allow_html=True)
 
-        st.markdown("<div style='margin-top: 8px;'></div>", unsafe_allow_html=True)
-
-        # ── Row 2: Timeframe presets ──────────────────────────────────────────
-        st.markdown(
-            '<div class="section-label" style="margin-top: 16px;">Timeframe</div>',
-            unsafe_allow_html=True,
-        )
-
-        preset_choice = st.radio(
-            "Duration preset",
-            options=_PRESET_LABELS,
-            index=_PRESET_LABELS.index(current_preset),
-            horizontal=True,
-            label_visibility="collapsed",
-        )
-
-        if preset_choice == "Custom":
-            total_weeks = st.number_input(
-                "Custom weeks",
-                value=cfg_total_weeks,
-                min_value=4,
-                max_value=156,
-                step=1,
-                help="Number of weeks in your plan (4 – 156).",
-            )
-        else:
-            total_weeks = _PRESET_WEEKS[preset_choice]
-            st.caption(f"Fixed at **{total_weeks} weeks** for the {preset_choice} preset.")
-
-        # ── Row 3: Computed summary card ──────────────────────────────────────
+        # ── Computed summary card ─────────────────────────────────────────────
         weekly_deploy = deployable / max(1, int(total_weeks))
         today = date.today()
         end_date_str = _fmt_end_date(today, int(total_weeks))
@@ -242,7 +239,7 @@ def render_plan_settings(config: dict, profile: dict) -> None:
             unsafe_allow_html=True,
         )
 
-        # ── Row 4: Start date ─────────────────────────────────────────────────
+        # ── Start date ────────────────────────────────────────────────────────
         st.markdown(
             '<div class="section-label" style="margin-top: 16px;">Start Date</div>',
             unsafe_allow_html=True,
@@ -279,6 +276,7 @@ def render_plan_settings(config: dict, profile: dict) -> None:
             yaml.dump(cfg, f, default_flow_style=False, allow_unicode=True)
 
         st.cache_data.clear()
+        st.session_state["config_changed"] = True
         st.success(
             f"Plan saved — ${_weekly_base:,}/week over {_total_weeks_int} weeks "
             f"(ends {end_date_str}). Recession reserve: ${_recession_reserve_int:,}."

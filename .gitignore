@@ -1,6 +1,8 @@
 # Sensitive config — never commit real values
 config.yaml
+config.local.yaml
 profile.yaml
+profile.local.yaml
 config_backups/
 
 # Database and logs
@@ -23,3 +25,4 @@ build/
 
 # Claude Code internal files
 .claude/
+.claude/settings.local.json
