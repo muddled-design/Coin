@@ -104,11 +104,8 @@ def generate_weekly_report(config: dict, profile: dict = None) -> dict:
     except Exception as e:
         logger.warning(f"Failed to save macro snapshot: {e}")
 
-    ai_provider = config.get("ai_provider", "anthropic")
-    ai_key = api_keys.get(ai_provider, "") or api_keys.get("anthropic", "")
-
     headlines = news.get_all_headlines(config)
-    news_summary = analyzer.summarize_news(headlines, ai_key, provider=ai_provider)
+    news_summary = analyzer.summarize_news(headlines)
 
     ai_score = analyzer.score_signals(
         weekly_drop=spy_change,
@@ -116,9 +113,7 @@ def generate_weekly_report(config: dict, profile: dict = None) -> dict:
         yield_curve_spread=yield_spread,
         drawdown_from_high=drawdown,
         news_summary=news_summary,
-        api_key=ai_key,
         config=config,
-        provider=ai_provider,
     )
 
     current_phase    = dip_trigger.get_current_phase(current_week, config)
@@ -126,8 +121,6 @@ def generate_weekly_report(config: dict, profile: dict = None) -> dict:
     deploy_total     = dip_info["deploy_amount"]
     plan_tickers     = config.get("tickers", {}).get("plan_positions", [])
     plan_prices      = {t: prices.get(t, 0) for t in plan_tickers}
-    ai_provider      = config.get("ai_provider", "anthropic")
-    ai_key           = api_keys.get(ai_provider, "") or api_keys.get("anthropic", "")
 
     signals_for_alloc = {
         "dip_tier":           dip_info["label"],
@@ -144,9 +137,7 @@ def generate_weekly_report(config: dict, profile: dict = None) -> dict:
         profile       = profile,
         phase_target  = phase_target,
         signals       = signals_for_alloc,
-        api_key       = ai_key,
         config        = config,
-        provider      = ai_provider,
     )
 
     buy_reasoning = ""

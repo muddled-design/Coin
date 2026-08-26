@@ -1,12 +1,10 @@
 # ── API Keys ──────────────────────────────────────────────────────────────────
 # Copy this file to config.yaml and fill in your real keys.
-# Set ai_provider to "anthropic" or "openai" — only the matching key is used.
-ai_provider: "anthropic"             # "anthropic" | "openai"
+# News summarization and signal scoring run through the `claude` CLI
+# (subscription login, not a metered API key) — see ai/analyzer.py.
 api_keys:
   fred: "YOUR_FRED_API_KEY"          # https://fred.stlouisfed.org/docs/api/api_key.html (free)
   news_api: "YOUR_NEWS_API_KEY"      # https://newsapi.org (free tier = 100 req/day)
-  anthropic: "YOUR_ANTHROPIC_KEY"    # https://console.anthropic.com  (claude-haiku + claude-sonnet)
-  openai: ""                         # https://platform.openai.com    (gpt-4o-mini + gpt-4o)
 
 # ── Investment Plan ────────────────────────────────────────────────────────────
 plan:
@@ -113,3 +111,12 @@ alerts:
 dashboard:
   port: 8501
   auto_refresh_seconds: 300         # Dashboard auto-refreshes every 5 minutes
+
+# ── Telegram (alerts) ────────────────────────────────────────────────────────
+# Reuses the same bot Archon already messages through — see
+# infrastructure/mcp/telegram in the Atlantis repo for the token/chat_id
+# already on file. Alerts are prefixed "Coin — " so they're distinguishable
+# from Archon's own messages in the same chat.
+telegram:
+  bot_token: "YOUR_TELEGRAM_BOT_TOKEN"
+  chat_id: "YOUR_TELEGRAM_CHAT_ID"

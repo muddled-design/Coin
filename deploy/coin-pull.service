@@ -1,0 +1,16 @@
+[Unit]
+Description=Coin repo pull (refresh code + auto-restart scheduler/dashboard on change)
+# Same reasoning as Atlantis's own atlantis-pull.service: a timer reports
+# `active` as long as it keeps firing, whether the thing it fires succeeds
+# or fails — so page at the source via the shared unit-failed template
+# rather than inferring a stuck pull later from a stale dashboard.
+OnFailure=atlantis-unit-failed@%n.service
+
+[Service]
+Type=oneshot
+# No User= here — HOME must be root's for the same reason documented in
+# Atlantis's own atlantis-pull.service (git needs $HOME/.gitconfig for the
+# safe.directory exception and the gh credential helper for auth).
+Environment=HOME=/root
+WorkingDirectory=/opt/coin/repo
+ExecStart=/bin/bash /opt/coin/repo/deploy/coin-pull-and-restart.sh

@@ -1,35 +1,113 @@
 """
 ai/analyzer.py — AI integration for news summarization and signal scoring.
-Supports Anthropic (Claude) and OpenAI (GPT-4o) as interchangeable providers.
+
+Runs through the `claude` CLI in headless print mode (`claude -p`), which
+authenticates via the Claude Pro/Max subscription login rather than a
+per-token API key — no metered credits spent. Same mechanism as
+infrastructure/jarvis/ask.sh and infrastructure/scripts/run-headless-task.sh
+elsewhere in Atlantis. Every call here degrades to a deterministic,
+non-AI fallback if the CLI is missing, times out, or the account is
+logged out — the weekly report must never hard-fail because a model
+call didn't work.
 """
 from __future__ import annotations
 import json
 import logging
+import os
+import re
+import shutil
+import subprocess
 
 logger = logging.getLogger(__name__)
 
-# Model mapping per provider
-_MODELS = {
-    "anthropic": {"fast": "claude-haiku-4-5-20251001", "smart": "claude-sonnet-4-6"},
-    "openai":    {"fast": "gpt-4o-mini",                "smart": "gpt-4o"},
-}
+_CLAUDE_BIN_CANDIDATES = [
+    "~/.local/bin/claude",
+    "/opt/homebrew/bin/claude",
+    "/usr/local/bin/claude",
+    "~/bin/claude",
+]
 
-_PLACEHOLDER_KEYS = {"YOUR_ANTHROPIC_KEY", "YOUR_OPENAI_KEY", ""}
+_ERROR_PATTERN = re.compile(
+    r"not logged in|please run /login|invalid api key|authentication|"
+    r"unauthorized|rate limit|quota|usage limit|error:|command not found",
+    re.IGNORECASE,
+)
+
+_JSON_FENCE = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.DOTALL)
 
 
-def summarize_news(headlines: list[dict], api_key: str,
-                   provider: str = "anthropic") -> str:
+def _resolve_claude_bin() -> str | None:
+    """Resolve the claude binary explicitly rather than trusting PATH —
+    a service launched by systemd/launchd often has a bare PATH that
+    doesn't include wherever `claude` actually lives."""
+    env_bin = os.environ.get("CLAUDE_BIN")
+    if env_bin and os.path.isfile(env_bin) and os.access(env_bin, os.X_OK):
+        return env_bin
+    which = shutil.which("claude")
+    if which:
+        return which
+    for cand in _CLAUDE_BIN_CANDIDATES:
+        path = os.path.expanduser(cand)
+        if os.path.isfile(path) and os.access(path, os.X_OK):
+            return path
+    return None
+
+
+def _looks_like_error(text: str) -> bool:
+    head = "\n".join(text.splitlines()[:3])
+    return bool(_ERROR_PATTERN.search(head))
+
+
+def _claude_cli(prompt: str, timeout: int = 45) -> str | None:
+    """Runs `claude -p` with `prompt` on stdin, returns stdout or None."""
+    claude_bin = _resolve_claude_bin()
+    if not claude_bin:
+        logger.warning("claude CLI not found — falling back to non-AI path")
+        return None
+
+    try:
+        result = subprocess.run(
+            [claude_bin, "-p", "--output-format", "text"],
+            input=prompt,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+    except (subprocess.TimeoutExpired, OSError) as e:
+        logger.error(f"claude -p failed to run: {e}")
+        return None
+
+    out = (result.stdout or "").strip()
+    if not out or _looks_like_error(out):
+        if out:
+            logger.error(f"claude -p returned an error-shaped response: {out[:200]}")
+        return None
+    return out
+
+
+def _extract_json_block(text: str) -> dict | None:
+    """Pulls the first fenced ```json block out of text and parses it,
+    falling back to parsing the whole response as JSON."""
+    match = _JSON_FENCE.search(text)
+    candidate = match.group(1) if match else text.strip()
+    try:
+        return json.loads(candidate)
+    except (json.JSONDecodeError, TypeError):
+        return None
+
+
+def summarize_news(headlines: list[dict]) -> str:
     """
-    Sends up to 20 headlines to the AI provider.
-    Returns a 3-5 sentence plain English summary relevant to the portfolio.
-    Falls back to a basic concatenation if the API is unavailable.
+    Sends up to 20 headlines to Claude. Returns a 3-5 sentence plain
+    English summary relevant to the portfolio. Falls back to a basic
+    concatenation if the CLI is unavailable.
     """
     if not headlines:
         return "No recent headlines available."
 
-    if not api_key or api_key in _PLACEHOLDER_KEYS:
-        titles = [h.get("title", "") for h in headlines[:5]]
-        return "AI summary unavailable. Recent headlines: " + " | ".join(titles)
+    fallback = "AI summary unavailable. Top headlines: " + " | ".join(
+        h.get("title", "") for h in headlines[:5]
+    )
 
     headline_text = "\n".join(
         f"- [{h.get('source', '')}] {h.get('title', '')}: {h.get('summary', '')[:200]}"
@@ -42,17 +120,10 @@ def summarize_news(headlines: list[dict], api_key: str,
         "and broad market (VOO). Summarize what matters to THIS portfolio in 3-5 sentences. "
         "Be direct and specific. Do not use bullet points."
     )
-    user_msg = f"Summarize the following financial headlines:\n\n{headline_text}"
+    prompt = f"{system}\n\nSummarize the following financial headlines:\n\n{headline_text}"
 
-    try:
-        if provider == "openai":
-            return _openai_chat(api_key, system, user_msg, model="fast", max_tokens=400)
-        else:
-            return _anthropic_chat(api_key, system, user_msg, model="fast", max_tokens=400)
-    except Exception as e:
-        logger.error(f"AI error in summarize_news ({provider}): {e}")
-        titles = [h.get("title", "") for h in headlines[:5]]
-        return "AI summary unavailable. Top headlines: " + " | ".join(titles)
+    out = _claude_cli(prompt)
+    return out if out else fallback
 
 
 def score_signals(
@@ -61,19 +132,15 @@ def score_signals(
     yield_curve_spread: float,
     drawdown_from_high: float,
     news_summary: str,
-    api_key: str,
     config: dict,
-    provider: str = "anthropic",
 ) -> dict:
     """
-    Sends all current signal values to the AI provider and asks it to score risk.
-    Returns structured dict. Falls back to rule-based scoring if API unavailable.
+    Asks Claude to score the current market signals and return a
+    structured recommendation. Falls back to rule-based scoring if the
+    CLI is unavailable or the response doesn't parse.
     """
-    if not api_key or api_key in _PLACEHOLDER_KEYS:
-        return _rule_based_score(weekly_drop, unemployment, yield_curve_spread,
-                                 drawdown_from_high, config)
-
-    prompt = get_weekly_action_prompt({
+    schema = _weekly_signal_score_schema()
+    prompt_body = get_weekly_action_prompt({
         "weekly_drop": weekly_drop,
         "unemployment": unemployment,
         "yield_curve_spread": yield_curve_spread,
@@ -82,21 +149,19 @@ def score_signals(
         "config": config,
     })
     system = _get_scoring_system_prompt(config)
-    tool_schema = _weekly_signal_score_schema()
+    prompt = (
+        f"{system}\n\n{prompt_body}\n\n"
+        "Respond with ONLY a fenced ```json code block containing a single JSON "
+        f"object with exactly these fields: {json.dumps(schema['parameters']['properties'])}. "
+        "No prose before or after the code block."
+    )
 
-    try:
-        if provider == "openai":
-            return _openai_tool_call(api_key, system, prompt,
-                                     tool_name="weekly_signal_score",
-                                     tool_schema=tool_schema,
-                                     model="smart", max_tokens=1000)
-        else:
-            return _anthropic_tool_call(api_key, system, prompt,
-                                        tool_name="weekly_signal_score",
-                                        tool_schema=tool_schema,
-                                        model="smart", max_tokens=1000)
-    except Exception as e:
-        logger.error(f"AI error in score_signals ({provider}): {e}")
+    out = _claude_cli(prompt)
+    if out:
+        parsed = _extract_json_block(out)
+        if parsed and all(k in parsed for k in schema["parameters"]["required"]):
+            return parsed
+        logger.error("claude -p response for score_signals failed schema validation")
 
     return _rule_based_score(weekly_drop, unemployment, yield_curve_spread,
                              drawdown_from_high, config)
@@ -107,72 +172,66 @@ def get_ai_buy_allocations(
     profile: dict,
     phase_target: dict,
     signals: dict,
-    api_key: str,
     config: dict,
-    provider: str = "anthropic",
-) -> dict:
+) -> dict | None:
     """
-    Returns AI-recommended per-ticker dollar allocations for this week's deployment,
-    adjusted for current holdings and market signals.
+    Returns Claude-recommended per-ticker dollar allocations for this week's
+    deployment, adjusted for current holdings and market signals.
 
     Returns:
         {
             "allocations": {ticker: {"dollar_amount": X, "pct": Y}},
             "summary": "one-line reasoning"
         }
-    or None if AI unavailable (caller falls back to hardcoded phase allocations).
+    or None if unavailable (caller falls back to hardcoded phase allocations).
     """
-    if not api_key or api_key in _PLACEHOLDER_KEYS:
-        return None
-
     plan_tickers = config.get("tickers", {}).get("plan_positions", [])
     if not plan_tickers:
         return None
 
-    prompt = _build_buy_allocation_prompt(deploy_total, profile, phase_target, signals, config)
+    schema = _buy_allocation_schema()
+    prompt_body = _build_buy_allocation_prompt(deploy_total, profile, phase_target, signals, config)
     system = _get_buy_allocation_system_prompt()
-    tool_schema = _buy_allocation_schema()
+    prompt = (
+        f"{system}\n\n{prompt_body}\n\n"
+        "Respond with ONLY a fenced ```json code block containing a single JSON "
+        f"object with exactly these fields: {json.dumps(schema['parameters']['properties'])}. "
+        "No prose before or after the code block."
+    )
 
-    try:
-        if provider == "openai":
-            result = _openai_tool_call(api_key, system, prompt,
-                                       tool_name="weekly_buy_allocations",
-                                       tool_schema=tool_schema,
-                                       model="smart", max_tokens=1500)
-        else:
-            result = _anthropic_tool_call(api_key, system, prompt,
-                                          tool_name="weekly_buy_allocations",
-                                          tool_schema=tool_schema,
-                                          model="smart", max_tokens=1500)
-
-        raw_allocs = result.get("allocations", [])
-        if not raw_allocs:
-            return None
-
-        # Normalize so amounts sum exactly to deploy_total
-        total = sum(a.get("dollar_amount", 0) for a in raw_allocs)
-        if total <= 0:
-            return None
-        scale = deploy_total / total
-
-        allocations = {}
-        for a in raw_allocs:
-            ticker = a.get("ticker", "").upper()
-            if ticker and a.get("dollar_amount", 0) > 0:
-                amt = round(a["dollar_amount"] * scale, 2)
-                allocations[ticker] = {
-                    "dollar_amount": amt,
-                    "pct": round(amt / deploy_total, 4),
-                }
-
-        return {
-            "allocations": allocations,
-            "summary": result.get("summary", ""),
-        }
-
-    except Exception as e:
-        logger.error(f"AI error in get_ai_buy_allocations ({provider}): {e}")
+    out = _claude_cli(prompt)
+    if not out:
         return None
+
+    result = _extract_json_block(out)
+    if not result or not all(k in result for k in schema["parameters"]["required"]):
+        logger.error("claude -p response for get_ai_buy_allocations failed schema validation")
+        return None
+
+    raw_allocs = result.get("allocations", [])
+    if not raw_allocs:
+        return None
+
+    # Normalize so amounts sum exactly to deploy_total
+    total = sum(a.get("dollar_amount", 0) for a in raw_allocs)
+    if total <= 0:
+        return None
+    scale = deploy_total / total
+
+    allocations = {}
+    for a in raw_allocs:
+        ticker = a.get("ticker", "").upper()
+        if ticker and a.get("dollar_amount", 0) > 0:
+            amt = round(a["dollar_amount"] * scale, 2)
+            allocations[ticker] = {
+                "dollar_amount": amt,
+                "pct": round(amt / deploy_total, 4),
+            }
+
+    return {
+        "allocations": allocations,
+        "summary": result.get("summary", ""),
+    }
 
 
 def _get_buy_allocation_system_prompt() -> str:
@@ -321,8 +380,8 @@ def get_weekly_action_prompt(context: dict) -> str:
     unemployment       = context.get("unemployment", 0)
     yield_curve_spread = context.get("yield_curve_spread", 0)
     drawdown_from_high = context.get("drawdown_from_high", 0)
-    news_summary       = context.get("news_summary", "No news available.")
-    config             = context.get("config", {})
+    news_summary        = context.get("news_summary", "No news available.")
+    config              = context.get("config", {})
 
     current_week = config.get("plan", {}).get("current_week", 1)
     base_amount  = config.get("plan", {}).get("weekly_base_amount", 10000)
@@ -345,93 +404,6 @@ PLAN STATUS:
 - Base weekly deploy: ${base_amount:,}
 
 Please use the weekly_signal_score tool to provide your assessment."""
-
-
-# ── Private: Anthropic ────────────────────────────────────────────────────────
-
-def _anthropic_chat(api_key: str, system: str, user_msg: str,
-                    model: str = "fast", max_tokens: int = 400) -> str:
-    import anthropic
-    client = anthropic.Anthropic(api_key=api_key)
-    response = client.messages.create(
-        model=_MODELS["anthropic"][model],
-        max_tokens=max_tokens,
-        temperature=0,
-        system=system,
-        messages=[{"role": "user", "content": user_msg}],
-    )
-    return response.content[0].text.strip()
-
-
-def _anthropic_tool_call(api_key: str, system: str, user_msg: str,
-                         tool_name: str, tool_schema: dict,
-                         model: str = "smart", max_tokens: int = 1000) -> dict:
-    import anthropic
-    client = anthropic.Anthropic(api_key=api_key)
-    response = client.messages.create(
-        model=_MODELS["anthropic"][model],
-        max_tokens=max_tokens,
-        temperature=0,
-        system=system,
-        messages=[{"role": "user", "content": user_msg}],
-        tools=[{
-            "name": tool_name,
-            "description": tool_schema.get("description", ""),
-            "input_schema": tool_schema["parameters"],
-        }],
-        tool_choice={"type": "tool", "name": tool_name},
-    )
-    for block in response.content:
-        if block.type == "tool_use" and block.name == tool_name:
-            return block.input
-    raise ValueError(f"Anthropic returned no tool_use block for {tool_name}")
-
-
-# ── Private: OpenAI ───────────────────────────────────────────────────────────
-
-def _openai_chat(api_key: str, system: str, user_msg: str,
-                 model: str = "fast", max_tokens: int = 400) -> str:
-    from openai import OpenAI
-    client = OpenAI(api_key=api_key)
-    response = client.chat.completions.create(
-        model=_MODELS["openai"][model],
-        max_tokens=max_tokens,
-        temperature=0,
-        messages=[
-            {"role": "system", "content": system},
-            {"role": "user",   "content": user_msg},
-        ],
-    )
-    return response.choices[0].message.content.strip()
-
-
-def _openai_tool_call(api_key: str, system: str, user_msg: str,
-                      tool_name: str, tool_schema: dict,
-                      model: str = "smart", max_tokens: int = 1000) -> dict:
-    from openai import OpenAI
-    client = OpenAI(api_key=api_key)
-    response = client.chat.completions.create(
-        model=_MODELS["openai"][model],
-        max_tokens=max_tokens,
-        temperature=0,
-        messages=[
-            {"role": "system", "content": system},
-            {"role": "user",   "content": user_msg},
-        ],
-        tools=[{
-            "type": "function",
-            "function": {
-                "name": tool_name,
-                "description": tool_schema.get("description", ""),
-                "parameters": tool_schema["parameters"],
-            },
-        }],
-        tool_choice={"type": "function", "function": {"name": tool_name}},
-    )
-    tool_calls = response.choices[0].message.tool_calls
-    if tool_calls:
-        return json.loads(tool_calls[0].function.arguments)
-    raise ValueError(f"OpenAI returned no tool call for {tool_name}")
 
 
 # ── Shared schemas & prompts ──────────────────────────────────────────────────
@@ -499,7 +471,7 @@ def _rule_based_score(
     drawdown_from_high: float,
     config: dict,
 ) -> dict:
-    """Fallback rule-based scoring when AI API is unavailable."""
+    """Fallback rule-based scoring when the AI CLI is unavailable."""
     from signals.dip_trigger import calculate_dip_tier
     from signals.recession import evaluate_recession_triggers
 

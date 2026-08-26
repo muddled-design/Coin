@@ -1,19 +1,19 @@
 """
-run.py — Single entry point for Coin.
+run.py — Headless scheduler daemon for Coin. Runs under systemd on the VPS
+(coin-scheduler.service); the Streamlit dashboard runs as its own separate
+service (coin-dashboard.service) rather than a subprocess of this one.
 Run with: python run.py
 
-On first run:
+On start:
 1. Checks all required API keys in config.yaml
 2. Creates SQLite database with schema
 3. Runs an immediate data check
-4. Starts the background scheduler thread
-5. Starts the Streamlit dashboard as a subprocess
-6. Launches the rumps menubar app (this blocks — must be last)
+4. Runs the scheduler loop in the foreground (this blocks — systemd
+   restarts the process if it ever exits)
 """
 import logging
-import subprocess
 import sys
-import time
+import threading
 from pathlib import Path
 
 import yaml
@@ -47,8 +47,6 @@ def validate_config(config: dict) -> bool:
     api_keys = config.get("api_keys", {})
     warnings = []
 
-    if api_keys.get("anthropic", "") == "YOUR_ANTHROPIC_KEY":
-        warnings.append("Anthropic API key not set — AI summaries and signal scoring will use rule-based fallback.")
     if api_keys.get("fred", "") == "YOUR_FRED_API_KEY":
         warnings.append("FRED API key not set — macro data (unemployment, yield curve) will be unavailable.")
     if api_keys.get("news_api", "") == "YOUR_NEWSAPI_KEY":
@@ -90,53 +88,17 @@ def main():
     except Exception as e:
         logger.error(f"Initial data check failed: {e}")
 
-    # 4. Start scheduler background thread
-    from app.scheduler import start_scheduler, set_state_update_callback
+    # 4. Start scheduler background thread, then block the main thread in the
+    # foreground so systemd sees this process stay up (coin-scheduler.service).
+    # The dashboard reads the same SQLite DB from its own process/service
+    # (coin-dashboard.service) — no in-process state sharing needed here.
+    from app.scheduler import start_scheduler
     start_scheduler(config)
-
-    # 5. Start Streamlit dashboard as subprocess
-    dashboard_path = PROJECT_ROOT / "app" / "dashboard.py"
-    port = config.get("dashboard", {}).get("port", 8501)
-    dashboard_proc = None
-    try:
-        dashboard_proc = subprocess.Popen(
-            [sys.executable, "-m", "streamlit", "run", str(dashboard_path),
-             "--server.port", str(port),
-             "--server.headless", "true",
-             "--server.fileWatcherType", "none"],
-            cwd=str(PROJECT_ROOT),
-        )
-        logger.info(f"Dashboard launched at http://localhost:{port}")
-        time.sleep(2)  # Give Streamlit a moment to start
-        subprocess.Popen(["open", f"http://localhost:{port}"])
-    except Exception as e:
-        logger.error(f"Failed to start dashboard: {e}")
-
-    # 6. Create and run rumps menubar app (blocks until Quit)
-    from app.menubar import create_app
-
-    menubar_app = create_app(config)
-
-    # Wire scheduler state updates to menubar
-    def on_state_update(state: dict):
-        menubar_app.update_state(state)
-
-    set_state_update_callback(on_state_update)
-
-    # Pre-populate menubar from DB if we have a recent report
-    from data.db import get_latest_report
-    latest = get_latest_report()
-    if latest:
-        menubar_app.update_state({"latest_report": latest, "alert_level": latest.get("alert_level", "GREEN")})
-
-    logger.info("Menubar app starting. The app will appear in your macOS menu bar.")
+    logger.info("Scheduler running.")
 
     try:
-        menubar_app.run()
-    finally:
-        # Cleanup on exit
-        if dashboard_proc and dashboard_proc.poll() is None:
-            dashboard_proc.terminate()
+        threading.Event().wait()
+    except KeyboardInterrupt:
         logger.info("Coin stopped.")
 
 

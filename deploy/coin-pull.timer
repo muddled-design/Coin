@@ -1,0 +1,10 @@
+[Unit]
+Description=Pull Coin repo every 5 minutes, auto-restart on change
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=5min
+RandomizedDelaySec=20
+
+[Install]
+WantedBy=timers.target

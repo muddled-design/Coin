@@ -1,0 +1,15 @@
+[Unit]
+Description=Coin scheduler (weekly investment signal monitor)
+After=network.target
+OnFailure=atlantis-unit-failed@%n.service
+
+[Service]
+Type=simple
+User=coin
+WorkingDirectory=/opt/coin/repo
+ExecStart=/opt/coin/repo/.venv/bin/python /opt/coin/repo/run.py
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

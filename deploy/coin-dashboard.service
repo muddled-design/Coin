@@ -1,0 +1,15 @@
+[Unit]
+Description=Coin dashboard (Streamlit)
+After=network.target
+OnFailure=atlantis-unit-failed@%n.service
+
+[Service]
+Type=simple
+User=coin
+WorkingDirectory=/opt/coin/repo
+ExecStart=/opt/coin/repo/.venv/bin/python -m streamlit run /opt/coin/repo/app/dashboard.py --server.port 8502 --server.headless true --server.fileWatcherType none
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
