@@ -18,24 +18,16 @@ def analyze_profile_changes(
     old_profile: dict,
     new_profile: dict,
     current_config: dict,
-    api_key: str,
 ) -> dict:
     """
-    Compares old and new profile. Sends changes to the AI provider for config
-    adjustment recommendations. Supports "anthropic" and "openai".
-    Provider is read from current_config["ai_provider"] (defaults to "anthropic").
+    Compares old and new profile. Sends changes to Claude (via the CLI,
+    subscription login — see ai/analyzer.py) for config adjustment
+    recommendations.
 
     Returns a proposed_changes dict with summary, per-field changes, allocation changes,
     and concentration warnings.
     """
-    from ai.analyzer import _anthropic_tool_call, _openai_tool_call
-
-    provider = current_config.get("ai_provider", "anthropic")
-    api_keys = current_config.get("api_keys", {})
-    if provider == "openai":
-        api_key = api_keys.get("openai", "") or api_key
-    else:
-        api_key = api_keys.get("anthropic", "") or api_key
+    from ai.analyzer import run_json_prompt
 
     changes_summary = _summarize_profile_diff(old_profile, new_profile)
     prompt  = _build_recalibration_prompt(old_profile, new_profile, current_config, changes_summary)
@@ -67,22 +59,12 @@ def analyze_profile_changes(
         },
     }
 
-    try:
-        if provider == "openai":
-            return _openai_tool_call(api_key, system, prompt,
-                                     tool_name="propose_plan_changes",
-                                     tool_schema=tool_schema,
-                                     model="smart", max_tokens=2000)
-        else:
-            return _anthropic_tool_call(api_key, system, prompt,
-                                        tool_name="propose_plan_changes",
-                                        tool_schema=tool_schema,
-                                        model="smart", max_tokens=2000)
-    except Exception as e:
-        logger.error(f"AI error in analyze_profile_changes ({provider}): {e}")
+    result = run_json_prompt(system, prompt, tool_schema, timeout=60)
+    if result:
+        return result
 
     return {
-        "summary": "Unable to analyze changes — AI API unavailable.",
+        "summary": "Unable to analyze changes — AI unavailable.",
         "changes": [],
         "allocation_changes": {},
         "concentration_warnings": [],

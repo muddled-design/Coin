@@ -96,6 +96,32 @@ def _extract_json_block(text: str) -> dict | None:
         return None
 
 
+def run_json_prompt(system: str, user_msg: str, schema: dict, timeout: int = 45) -> dict | None:
+    """
+    Generic claude-cli-backed structured call: sends system+user_msg, asks
+    for a JSON object matching schema's required fields, returns the parsed
+    dict or None if the CLI is unavailable/logged out/times out/the response
+    doesn't validate. Shared primitive for one-off structured AI calls
+    outside this module (signals/adaptive.py, signals/recession_concern.py)
+    so they don't each duplicate the claude -p invocation + JSON-extraction
+    plumbing that score_signals/get_ai_buy_allocations below use inline.
+    """
+    prompt = (
+        f"{system}\n\n{user_msg}\n\n"
+        "Respond with ONLY a fenced ```json code block containing a single JSON "
+        f"object with exactly these fields: {json.dumps(schema['parameters']['properties'])}. "
+        "No prose before or after the code block."
+    )
+    out = _claude_cli(prompt, timeout=timeout)
+    if not out:
+        return None
+    parsed = _extract_json_block(out)
+    if not parsed or not all(k in parsed for k in schema["parameters"]["required"]):
+        logger.error("claude -p response failed schema validation in run_json_prompt")
+        return None
+    return parsed
+
+
 def summarize_news(headlines: list[dict]) -> str:
     """
     Sends up to 20 headlines to Claude. Returns a 3-5 sentence plain

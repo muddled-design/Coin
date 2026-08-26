@@ -480,7 +480,7 @@ def _parse_csv_import(uploaded_file):
     return df[["Account / Name", "Type", "Estimated Value ($)", "Notes"]], warnings
 
 
-def _recompute_recession_concern(config: dict, api_key: str) -> None:
+def _recompute_recession_concern(config: dict) -> None:
     """Runs the AI computation and persists the result, then refreshes the page."""
     from signals.recession_concern import compute_recession_concern, save_concern_to_profile
     from data import market, macro as macro_mod
@@ -502,7 +502,7 @@ def _recompute_recession_concern(config: dict, api_key: str) -> None:
             drawdown_pct=drawdown,
             config=config,
         )
-        concern = compute_recession_concern(recession_status, config, api_key)
+        concern = compute_recession_concern(recession_status)
         save_concern_to_profile(concern)
 
     st.success(f"Recession concern updated: **{concern['level'].upper()}** — {concern['reasoning']}")
@@ -561,11 +561,6 @@ def render_holdings_settings(config: dict, profile: dict) -> None:
                     st.session_state.pop("new_profile", None)
                     st.rerun()
         st.divider()
-
-    api_keys      = config.get("api_keys", {})
-    ai_provider   = config.get("ai_provider", "anthropic")
-    ai_key        = api_keys.get(ai_provider, "") or api_keys.get("anthropic", "")
-    provider_label = "Claude" if ai_provider == "anthropic" else "GPT-4o"
 
     # Snapshot of what's on disk so we can detect changes later
     original_profile = dict(profile)
@@ -759,7 +754,7 @@ def render_holdings_settings(config: dict, profile: dict) -> None:
     _rc_col, _ = st.columns([1, 2])
     with _rc_col:
         if st.button("Recompute", key="fp_recompute_concern", help="Re-run AI recession concern analysis"):
-            _recompute_recession_concern(config, ai_key)
+            _recompute_recession_concern(config)
 
     new_concern = cur_concern  # read-only; value comes from profile
 
@@ -912,43 +907,28 @@ def render_holdings_settings(config: dict, profile: dict) -> None:
     # ── Action buttons ────────────────────────────────────────────────────────
     st.markdown("<div style='margin-top:12px;'></div>", unsafe_allow_html=True)
 
-    if ai_key:
-        if st.button(
-            f"Save & Get Recommendations from {provider_label}",
-            type="primary",
-            disabled=not has_changes,
-            use_container_width=True,
-            key="fp_analyze_btn",
-        ):
-            st.session_state.pop("holdings_just_imported", None)
-            st.session_state.pop("holdings_staged", None)
-            from signals import adaptive
-            with st.spinner(f"Saving and analyzing with {provider_label}..."):
-                proposed = adaptive.analyze_profile_changes(
-                    old_profile=original_profile,
-                    new_profile=new_profile,
-                    current_config=config,
-                    api_key=ai_key,
-                )
-            new_profile["_pending_recommendations"] = proposed
-            _save_profile(new_profile)
-            st.session_state["proposed_changes"] = proposed
-            st.session_state["new_profile"]      = new_profile
-            st.session_state["_profile_saved_msg"] = True
-            st.rerun()
-    else:
-        if st.button(
-            "Save Profile",
-            type="primary",
-            use_container_width=True,
-            key="fp_save_btn",
-            disabled=not has_changes,
-        ):
-            st.session_state.pop("holdings_just_imported", None)
-            st.session_state.pop("holdings_staged", None)
-            _save_profile(new_profile)
-            st.success("Profile saved.")
-            st.rerun()
+    if st.button(
+        "Save & Get Recommendations from Claude",
+        type="primary",
+        disabled=not has_changes,
+        use_container_width=True,
+        key="fp_analyze_btn",
+    ):
+        st.session_state.pop("holdings_just_imported", None)
+        st.session_state.pop("holdings_staged", None)
+        from signals import adaptive
+        with st.spinner("Saving and analyzing with Claude..."):
+            proposed = adaptive.analyze_profile_changes(
+                old_profile=original_profile,
+                new_profile=new_profile,
+                current_config=config,
+            )
+        new_profile["_pending_recommendations"] = proposed
+        _save_profile(new_profile)
+        st.session_state["proposed_changes"] = proposed
+        st.session_state["new_profile"]      = new_profile
+        st.session_state["_profile_saved_msg"] = True
+        st.rerun()
 
     if st.session_state.pop("_profile_saved_msg", False):
         st.success("Profile saved.")

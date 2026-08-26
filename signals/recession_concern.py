@@ -1,9 +1,10 @@
 """
 signals/recession_concern.py — AI-computed recession concern level.
 
-Uses the current macro trigger data (unemployment, yield curve, drawdown) to ask
-the configured AI provider to assess overall recession concern as "low", "medium",
-or "high". The result is written to profile.yaml and used throughout the app.
+Uses the current macro trigger data (unemployment, yield curve, drawdown) to
+ask Claude (via the CLI, subscription login — see ai/analyzer.py) to assess
+overall recession concern as "low", "medium", or "high". The result is
+written to profile.yaml and used throughout the app.
 """
 import logging
 import yaml
@@ -27,26 +28,18 @@ Rules:
 Be conservative — only rate "high" when data clearly warrants it."""
 
 
-def compute_recession_concern(recession_status: dict, config: dict, api_key: str) -> dict:
+def compute_recession_concern(recession_status: dict) -> dict:
     """
-    Calls the AI to assess recession concern from the evaluated trigger data.
+    Calls Claude (via the CLI, subscription login — see ai/analyzer.py) to
+    assess recession concern from the evaluated trigger data.
 
     Args:
         recession_status: output of signals.recession.evaluate_recession_triggers()
-        config: full app config (used to pick provider and keys)
-        api_key: fallback API key
 
     Returns:
         {"level": "low"|"medium"|"high", "reasoning": str, "computed_at": ISO timestamp}
     """
-    from ai.analyzer import _anthropic_tool_call, _openai_tool_call
-
-    provider = config.get("ai_provider", "anthropic")
-    api_keys = config.get("api_keys", {})
-    if provider == "openai":
-        api_key = api_keys.get("openai", "") or api_key
-    else:
-        api_key = api_keys.get("anthropic", "") or api_key
+    from ai.analyzer import run_json_prompt
 
     triggers_firing = recession_status.get("triggers_firing", 0)
     detail = recession_status.get("trigger_detail", {})
@@ -85,36 +78,16 @@ Based on this data, assess the recession concern level for a long-term individua
         },
     }
 
-    try:
-        if provider == "openai":
-            result = _openai_tool_call(
-                api_key, _SYSTEM_PROMPT, prompt,
-                tool_name="assess_recession_concern",
-                tool_schema=tool_schema,
-                model="fast",
-                max_tokens=200,
-            )
-        else:
-            result = _anthropic_tool_call(
-                api_key, _SYSTEM_PROMPT, prompt,
-                tool_name="assess_recession_concern",
-                tool_schema=tool_schema,
-                model="fast",
-                max_tokens=200,
-            )
-
+    result = run_json_prompt(_SYSTEM_PROMPT, prompt, tool_schema, timeout=30)
+    if result:
         level = result.get("level", "medium")
         if level not in _CONCERN_LEVELS:
             level = "medium"
-
         return {
             "level": level,
             "reasoning": result.get("reasoning", ""),
             "computed_at": datetime.now().isoformat(),
         }
-
-    except Exception as e:
-        logger.error(f"AI error in compute_recession_concern ({provider}): {e}")
 
     # Fallback: derive from triggers count without AI
     fallback = {0: "low", 1: "medium", 2: "high", 3: "high"}.get(triggers_firing, "medium")
