@@ -35,7 +35,10 @@ try:
     if data.empty:
         print(f"{fail}  No data returned")
     else:
-        price = float(data["Close"].dropna().iloc[-1])
+        close = data["Close"].dropna()
+        if hasattr(close, "columns"):  # 1-column DataFrame on recent yfinance
+            close = close.iloc[:, 0]
+        price = float(close.iloc[-1])
         print(f"{ok}  S&P 500 last close: ${price:,.2f}")
 except Exception as e:
     print(f"{fail}  {e}")

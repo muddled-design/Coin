@@ -14,6 +14,17 @@ logger = logging.getLogger(__name__)
 CACHE_TTL = 900  # 15 minutes
 
 
+def _as_series(obj):
+    """yfinance's column-per-ticker frame makes data["Close"] a 1-column
+    DataFrame even for a single ticker on recent versions, instead of a
+    plain Series — .iloc[-1] on that then returns a 1-element Series
+    instead of a scalar (float() on that raises on pandas 3.x, only warns
+    on 2.x). Normalizes either shape down to a Series."""
+    if isinstance(obj, pd.DataFrame):
+        return obj.iloc[:, 0]
+    return obj
+
+
 def get_all_tickers(config: dict) -> list:
     """Returns deduplicated list of all plan + existing holding tickers."""
     plan = config.get("tickers", {}).get("plan_positions", [])
@@ -38,6 +49,7 @@ def get_weekly_change(ticker: str) -> float:
             logger.warning(f"Insufficient data for weekly change: {ticker}")
             return 0.0
         close = data["Close"].dropna()
+        close = _as_series(close)
         if len(close) < 2:
             return 0.0
         # Index -6 gives price 5 trading days ago (5 intervals to index -1)
@@ -70,8 +82,7 @@ def get_current_prices(tickers: list) -> dict:
         if not data.empty:
             close = data["Close"]
             if len(tickers) == 1:
-                # Single ticker returns a Series, not a DataFrame
-                prices[tickers[0]] = float(close.dropna().iloc[-1])
+                prices[tickers[0]] = float(_as_series(close.dropna()).iloc[-1])
             else:
                 for ticker in tickers:
                     try:
@@ -103,7 +114,7 @@ def get_drawdown_from_52w_high(ticker: str) -> float:
         if data.empty:
             logger.warning(f"No 1y data for drawdown: {ticker}")
             return 0.0
-        close = data["Close"].dropna()
+        close = _as_series(data["Close"].dropna())
         high_52w = float(close.max())
         current = float(close.iloc[-1])
         drawdown = (current - high_52w) / high_52w * 100
