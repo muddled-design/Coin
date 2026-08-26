@@ -1,8 +1,9 @@
 """
-app/dashboard.py — Streamlit local web dashboard.
-Run as a subprocess from the menubar app. Reads all data from SQLite.
-Never calls external APIs directly — the scheduler handles that.
+app/dashboard.py — Streamlit web dashboard.
+Runs as its own systemd service (coin-dashboard.service). Reads all data
+from SQLite. Never calls external APIs directly — the scheduler handles that.
 """
+import json
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -1090,6 +1091,70 @@ if _needs_onboarding():
     st.stop()
 config = load_config()
 api_keys = config.get("api_keys", {})
+
+# ── Top-of-page circle stats ─────────────────────────────────────────────────
+# Same "numbers in circles" component as the main Atlantis dashboard
+# (infrastructure/dashboard/server.py's #circles row) — Mr. Wick asked for
+# it on both surfaces. Market Signal reads straight off this box's own DB
+# (no cross-process indirection needed, unlike the Atlantis board which
+# has to bridge a privilege boundary to reach it). Mock Trading is Poet's
+# paper-trading arm (2026-08-26 TODOS.md) — no data yet, so it renders an
+# honest "soon" placeholder rather than a fabricated number; the read is
+# wrapped defensively since /opt/atlantis is mode 700 and this process
+# (running as the `coin` system user) may not even have traversal rights
+# into it once an export does exist there.
+def _circle_stat_html(value: str, pct: float, color: str, label: str) -> str:
+    import math
+    r = 27
+    c = 2 * math.pi * r
+    dash = max(0, min(100, pct)) / 100 * c
+    return f'''<div style="display:flex;flex-direction:column;align-items:center;gap:6px;width:76px">
+      <svg width="64" height="64" viewBox="0 0 64 64">
+        <circle cx="32" cy="32" r="{r}" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="5"/>
+        <circle cx="32" cy="32" r="{r}" fill="none" stroke="{color}" stroke-width="5"
+          stroke-linecap="round" stroke-dasharray="{dash:.1f} {c:.1f}" transform="rotate(-90 32 32)"/>
+        <text x="32" y="37" text-anchor="middle" font-size="15" font-weight="700"
+          fill="#EEF0F7">{value}</text>
+      </svg>
+      <div style="font-size:9.5px;font-weight:500;letter-spacing:0.06em;text-transform:uppercase;
+        color:rgba(255,255,255,0.35);text-align:center">{label}</div>
+    </div>'''
+
+
+def _render_top_circles() -> None:
+    _rpt = get_latest_report()
+    if _rpt:
+        _alert = _rpt.get("alert_level", "GREEN")
+        signal_color = ALERT_COLORS.get(_alert, "#6b7280")
+        signal_val = f"{_rpt.get('market', {}).get('multiplier', 1.0)}×"
+        signal = _circle_stat_html(signal_val, 100, signal_color, "Market Signal")
+    else:
+        signal = _circle_stat_html("—", 100, "rgba(255,255,255,0.3)", "Market Signal")
+
+    trade_data = None
+    try:
+        trade_path = Path("/opt/atlantis/coin-trading-status.json")
+        if trade_path.exists():
+            trade_data = json.loads(trade_path.read_text())
+    except Exception:
+        trade_data = None
+
+    if trade_data and trade_data.get("available") and trade_data.get("return_pct") is not None:
+        pct = trade_data["return_pct"]
+        color = "#22c55e" if pct >= 0 else "#ef4444"
+        trading = _circle_stat_html(f"{'+' if pct >= 0 else ''}{pct:.1f}%", 100, color, "Mock Trading")
+    else:
+        trading = _circle_stat_html("—", 100, "rgba(255,255,255,0.3)", "Mock Trading (soon)")
+
+    st.markdown(
+        f'<div style="display:flex;gap:20px;flex-wrap:wrap;padding:4px 0 18px 0;'
+        f'border-bottom:1px solid rgba(255,255,255,0.08);margin-bottom:16px;">'
+        f'{signal}{trading}</div>',
+        unsafe_allow_html=True,
+    )
+
+
+_render_top_circles()
 
 # ── Sidebar ───────────────────────────────────────────────────────────────────
 with st.sidebar:
