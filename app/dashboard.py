@@ -61,6 +61,18 @@ st.markdown("""
 html, body, [class*="css"] {
     font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif !important;
 }
+/* Streamlit's own fixed top header (the Deploy-button/hamburger-menu bar
+   Streamlit Cloud apps show) was never accounted for by this dark theme —
+   nothing here hid it or sized .block-container's padding-top to clear it.
+   It sits ~60px tall, fixed at the very top of the viewport; the 2rem
+   (32px) padding below wasn't enough, so whatever renders first on the
+   page — the top-of-page circle stats — sat partly behind it. Reported
+   directly: "the top circles ... are being cut." Hiding it outright
+   rather than just widening the padding: it's Streamlit-cloud chrome
+   with no purpose on a self-hosted single-tenant app, and removing it
+   fixes this regardless of how its height changes across Streamlit
+   versions, instead of re-guessing a magic padding number each time. */
+header[data-testid="stHeader"] { display: none !important; }
 .block-container {
     padding-top: 2rem !important;
     padding-bottom: 4rem !important;
