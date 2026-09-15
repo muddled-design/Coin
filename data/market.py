@@ -12,6 +12,10 @@ from data.cache import cache_get, cache_set
 logger = logging.getLogger(__name__)
 
 CACHE_TTL = 900  # 15 minutes
+# Yahoo no longer serves this discontinued Fidelity share class.  Keep it in
+# holdings records, but do not repeatedly ask Yahoo for a quote it cannot
+# provide.  It is reported once as unavailable rather than poisoning a batch.
+UNAVAILABLE_YAHOO_TICKERS = {"FLCAX"}
 
 
 def _as_series(obj):
@@ -68,6 +72,13 @@ def get_current_prices(tickers: list) -> dict:
     Returns {ticker: current_price} for all given tickers.
     Uses a single batched yf.download call instead of per-ticker requests.
     """
+    if not tickers:
+        return {}
+    requested = list(dict.fromkeys(tickers))
+    unavailable = sorted(set(requested) & UNAVAILABLE_YAHOO_TICKERS)
+    if unavailable:
+        logger.warning("Skipping Yahoo-unavailable ticker(s): %s", ", ".join(unavailable))
+    tickers = [ticker for ticker in requested if ticker not in UNAVAILABLE_YAHOO_TICKERS]
     if not tickers:
         return {}
     key = f"prices_{'_'.join(sorted(tickers))}"

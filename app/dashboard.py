@@ -51,7 +51,7 @@ RESERVE_LABELS = {
     "DEPLOY_HALF": "Deploy half your recession reserve",
     "DEPLOY_FULL": "Deploy your full recession reserve",
 }
-NAV_PAGES = ["This Week", "Market Signals", "Plan Overview", "News", "Settings"]
+NAV_PAGES = ["This Week", "Market Signals", "Plan Overview", "Paper Funds", "News", "Settings"]
 
 
 # ── Design system — single CSS injection ──────────────────────────────────────
@@ -1158,10 +1158,17 @@ def _render_top_circles() -> None:
     else:
         trading = _circle_stat_html("—", 100, "rgba(255,255,255,0.3)", "Mock Trading (soon)")
 
+    try:
+        fund_data = json.loads(Path("/opt/coin/repo/storage/paper-funds-status.json").read_text())
+    except Exception:
+        fund_data = {}
+    fund_count = int(fund_data.get("account_count", 0))
+    funds = _circle_stat_html(str(fund_count) if fund_count else "—", 100, "#8b5cf6" if fund_count else "rgba(255,255,255,0.3)", "Paper Strategies")
+
     st.markdown(
         f'<div style="display:flex;gap:20px;flex-wrap:wrap;padding:4px 0 18px 0;'
         f'border-bottom:1px solid rgba(255,255,255,0.08);margin-bottom:16px;">'
-        f'{signal}{trading}</div>',
+        f'{signal}{funds}</div>',
         unsafe_allow_html=True,
     )
 
@@ -1208,6 +1215,23 @@ with st.sidebar:
 
 # ── PAGE: This Week ───────────────────────────────────────────────────────────
 if page == "This Week":
+    # Keep the five experimental funds visible on the landing page; a separate
+    # detail page exists below, but this prevents the strategies being hidden
+    # behind navigation.
+    try:
+        _funds = json.loads(Path("/opt/coin/repo/storage/paper-funds-status.json").read_text())
+    except Exception:
+        _funds = {}
+    if _funds.get("available"):
+        st.subheader("Five Strategy Paper Funds")
+        st.caption("Paper-only experiments · no brokerage or real-money orders")
+        _fund_columns = st.columns(len(_funds.get("accounts", [])))
+        for _column, _fund in zip(_fund_columns, _funds.get("accounts", [])):
+            with _column:
+                _dd = _fund.get("current_drawdown_pct", 0.0)
+                _column.metric(_fund["persona"], f"${_fund['equity']:,.0f}", f"{_fund['return_pct']:+.2f}% · DD {_dd:.2f}%")
+                _column.caption(_fund.get("experiment", {}).get("holding_horizon", ""))
+        st.divider()
     from signals.portfolio import calculate_current_week
     from datetime import date as _date
 
@@ -1779,6 +1803,32 @@ elif page == "Plan Overview":
 
 
 # ── PAGE: News ────────────────────────────────────────────────────────────────
+elif page == "Paper Funds":
+    st.title("Five Strategy Paper Funds")
+    st.caption("Simulated capital only. No brokerage account, real-money order, or investment recommendation.")
+    try:
+        fund_status = json.loads(Path("/opt/coin/repo/storage/paper-funds-status.json").read_text())
+    except Exception:
+        fund_status = {}
+    if not fund_status.get("available"):
+        st.warning("Paper-fund status export is not available yet.")
+    else:
+        st.caption(f"Updated {fund_status.get('generated', 'unknown')} · ${fund_status.get('total_equity', 0):,.2f} combined simulated equity")
+        for fund in fund_status.get("accounts", []):
+            with st.expander(f"{fund['persona']} — {fund['strategy']}", expanded=True):
+                left, middle, right = st.columns(3)
+                left.metric("Simulated equity", f"${fund['equity']:,.2f}", f"{fund['return_pct']:+.2f}%")
+                middle.metric("Cash", f"${fund['cash']:,.2f}")
+                right.metric("Positions", fund["position_count"])
+                experiment = fund.get("experiment", {})
+                st.caption(
+                    f"Experiment: {experiment.get('holding_horizon', 'unconfigured')} horizon · "
+                    f"{experiment.get('priority', 'unconfigured')} · "
+                    f"{fund['risk'].get('drawdown_halt_pct', '—')}% drawdown halt · "
+                    f"${fund['weekly_virtual_contribution']:,.0f} weekly virtual contribution"
+                )
+                st.dataframe(fund.get("positions", []), use_container_width=True, hide_index=True)
+
 elif page == "News":
     st.title("News")
 

@@ -174,7 +174,7 @@ def run_daily_check(config: dict) -> None:
     # Compute AI recession concern level and persist to profile
     try:
         from signals.recession_concern import compute_recession_concern, save_concern_to_profile
-        concern = compute_recession_concern(recession_status, config, api_key="")
+        concern = compute_recession_concern(recession_status)
         save_concern_to_profile(concern)
         _update_state({"recession_concern": concern})
         logger.info(f"Recession concern computed: {concern['level']}")
